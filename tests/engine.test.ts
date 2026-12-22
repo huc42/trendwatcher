@@ -111,6 +111,27 @@ beforeEach(() => {
   installFetch();
 });
 
+test("Research-only reports retain inline product tests without generating campaigns", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const response = await original(url, init);
+    if (!String(init?.body).includes("Сгруппируй публикации")) return response;
+    const analysis = JSON.parse((await response.json()).choices[0].message.content);
+    analysis.trends[0].productOpportunity = {
+      insight: "case", problem: "friction", solution: "tool", audience: "user", hypothesis: "trial",
+      quickTest: "two groups", successMetric: "conversion", risks: [],
+    };
+    return chat(analysis);
+  };
+  const result = await runResearch(input, () => {}, undefined, {
+    researchOnly: true, queries: [{ angle: "usage", query: "q" }], maxResults: 2,
+  });
+  assert.equal(result.trends[0].productOpportunity?.hypothesis, "trial");
+  assert.equal(result.trends[0].campaigns.length, 0);
+  assert.equal(prompts.length, 2);
+  assert.ok(ResearchSchema.safeParse(result).success);
+});
+
 test("Happy path: dedup, period filter, reprint merge, campaigns linked to real sources", async () => {
   mode = "ok";
   const events: ResearchEvent[] = [];

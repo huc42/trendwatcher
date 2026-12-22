@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 import cases from "../evaluation/cases.json";
@@ -26,7 +26,6 @@ type Smoke = {
   credits?: number | null;
   usage?: ModelUsage[];
 };
-const maxResults = 6;
 const providers = [tavily, exa];
 
 function option(name: string) {
@@ -38,7 +37,7 @@ const code = (error: unknown) => error instanceof EngineError ? error.code : err
 function write(path: string, value: unknown) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, JSON.stringify(value, null, 2) + "\n");
+  writeFileSync(temporary, JSON.stringify(value, null, 2) + "\n", { mode: 0o600, flag: "wx" });
   renameSync(temporary, path);
 }
 
@@ -73,6 +72,13 @@ function requestJudge(question: string, facets: string[], attempts: SearchAttemp
 
 async function main() {
   const path = option("out") ?? "data/benchmark.json";
+  if (existsSync(path)) {
+    console.error("Файл результата уже существует. Выберите новый --out.");
+    process.exitCode = 1;
+    return;
+  }
+  const researchOnly = flag("compact");
+  const maxResults = researchOnly ? 2 : 6;
   const asOf = option("as-of") ?? new Date().toISOString().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf) || new Date(asOf).toISOString().slice(0, 10) !== asOf) throw new Error("Invalid date");
   const selected = cases.filter((c) => !option("case") || option("case") === c.id);
@@ -103,7 +109,7 @@ async function main() {
     startedAt: new Date().toISOString(),
     asOf,
     periodDays: 365,
-    conditions: { providers: providers.map((p) => p.id), maxResults, searchRetries: 0, order: "alternating", timeoutMs: 270_000, llm: providerName(), llmModel: LLM_MODEL(), judge: flag("judge"), pricing },
+    conditions: { providers: providers.map((p) => p.id), maxResults, researchOnly, searchRetries: 0, order: "alternating", timeoutMs: 270_000, llm: providerName(), llmModel: LLM_MODEL(), judge: flag("judge"), pricing },
     cases: selected,
     status: !flag("live") || missing.length ? "blocked" : "running",
     blockers: [...missing.map((name) => `Missing ${name}`), ...(!flag("live") ? ["Live execution is opt-in (--live)."] : [])],
@@ -156,6 +162,7 @@ async function main() {
       payload.smoke.push({ check: "llm", status: "failed", error: code(error), latencyMs: Math.round(performance.now() - started), usage });
     }
   }
+  save();
   if (payload.smoke.some((check) => check.status === "failed")) {
     payload.status = "smoke_failed";
     save();
@@ -175,7 +182,7 @@ async function main() {
       try {
         report = await runResearch(ResearchInputSchema.parse({ ...scenario, periodDays: payload.periodDays }), () => {},
           AbortSignal.timeout(payload.conditions.timeoutMs), {
-            providers: [provider], asOf, queries: scenario.queries, maxResults, searchRetries: 0,
+            providers: [provider], asOf, queries: scenario.queries, maxResults, researchOnly, searchRetries: 0,
             onSearch: (a) => attempts.push(a), onUsage: (u) => usage.push(u),
           });
       } catch (cause) {
@@ -201,6 +208,13 @@ async function main() {
       });
       save();
       console.log(`${scenario.id} / ${provider.id}: ${error ?? "completed"}`);
+      if (error === "QUOTA" || error === "AUTH" || error === "MODEL_UNAVAILABLE") {
+        payload.status = "interrupted";
+        payload.blockers.push(error);
+        save();
+        process.exitCode = 1;
+        return;
+      }
     }
   }
   if (flag("judge")) {
@@ -208,11 +222,15 @@ async function main() {
       const scenario = selected.find((c) => c.id === run.caseId);
       if (!scenario || !run.attempts.some((a) => a.hits.length)) continue;
       try {
-        run.judge = await requestJudge(scenario.question, scenario.queries.map((q) => q.angle), run.attempts, run.report, (u) => run.judgeUsage.push(u));
+        run.judge = await requestJudge(`${scenario.geography} · ${scenario.market} · ${scenario.question}`, scenario.queries.map((q) => q.angle), run.attempts, run.report, (u) => run.judgeUsage.push(u));
       } catch (cause) {
         run.judgeError = code(cause);
       }
       save();
+      if (run.judgeError === "QUOTA" || run.judgeError === "AUTH") {
+        payload.blockers.push(`judge: ${run.judgeError}`);
+        break;
+      }
     }
   }
   const ratedMetrics = ["searchRelevance", "sourceQuality", "groundedness", "researchCoverage"] as const;

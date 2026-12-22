@@ -76,7 +76,7 @@ export function prepareReview(contents: string) {
 
 function reviewItems(report: Research | null) {
   const claims = (report?.evidence?.findings ?? []).flatMap((f, index) =>
-    f.kind === "interpretation" ? [{ id: `F${index + 1}`, statement: f.statement, sourceIds: f.sourceIds }] : []);
+    f.kind !== "reported_fact" ? [{ id: `F${index + 1}`, kind: f.kind, statement: f.statement, sourceIds: f.sourceIds }] : []);
   const trends = report?.trends ?? [];
   const hypotheses = trends.flatMap((trend) => trend.productOpportunity && report
     ? [{ id: trend.id, title: trend.name, details: trend.productOpportunity, sourceIds: trendSourceIds(report, trend) }] : []);
@@ -134,7 +134,7 @@ export function reviewMarkdown(packet: ReviewPacket) {
       `**Задача.** ${text(input.question)}`, "",
       `**Регион и окно.** ${text(input.geography)} · ${start} — ${packet.asOf}`, "",
       "**Выводы для проверки**", "",
-      ...run.claims.map((claim) => `- ${text(claim.id)}. ${text(claim.statement)} (${claim.sourceIds.map(text).join(", ")})`),
+      ...run.claims.map((claim) => `- ${text(claim.id)} (${claim.kind === "hypothesis" ? "гипотеза" : "интерпретация"}). ${text(claim.statement)} (${claim.sourceIds.map(text).join(", ")})`),
       "", "**Возможные противоречия**", "",
       ...(run.report.evidence?.contradictions ?? []).map((item) =>
         `- ${text(item.issue)} (${item.sourceIds.map(text).join(", ")})`),

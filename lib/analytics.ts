@@ -279,7 +279,12 @@ export function consolidateObservations(observations: Observation[], sources: So
       const sameHeadline = a.sourceIds.some((x) =>
         b.sourceIds.some((y) => jaccard(src.get(x)?.title ?? "", src.get(y)?.title ?? "") >= 0.75),
       );
-      if (shareSource || shareOrigin || sameHeadline) union(i, j);
+      // Repositories can append author lists to the same working paper's title.
+      const samePassage = a.sourceIds.some((x) => {
+        const quote = src.get(x)?.evidenceQuote;
+        return quote && quote.length >= 80 && b.sourceIds.some((y) => src.get(y)?.evidenceQuote === quote);
+      });
+      if (shareSource || shareOrigin || sameHeadline || samePassage) union(i, j);
     }
   }
   const groups = new Map<number, number[]>();

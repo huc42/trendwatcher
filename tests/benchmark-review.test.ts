@@ -40,6 +40,12 @@ test("Offline review renders paired blind variants with traceable sources and st
   assert.deepEqual(template.reports.map((r) => r.sources.map((s) => s.id)), [["S1"], ["S1"]]);
 });
 
+test("Research hypotheses are sampled alongside interpretations and labelled separately", () => {
+  const packet = prepareReview(benchmark().replaceAll('"interpretation"', '"hypothesis"'));
+  assert.equal(reviewTemplate(packet).reports[0].claims[0].id, "F1");
+  assert.match(reviewMarkdown(packet), /F1 \(гипотеза\)/);
+});
+
 test("Attached ratings retain quote and claim outcomes and reject a different artifact or source", () => {
   const input = benchmark();
   const packet = prepareReview(input);

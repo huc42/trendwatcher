@@ -8,7 +8,24 @@ export const normalizeExcerpt = (text: string) => text.replace(/\s+/gu, " ").tri
 
 export function exactQuote(value: string, excerpt: string) {
   const quote = normalizeExcerpt(value);
-  return quote.length >= 16 && quote.length <= 180 && excerpt.includes(quote) ? quote : undefined;
+  if (quote.length < 16 || quote.length > 180) return;
+  const word = /[\p{L}\p{N}]/u;
+  for (let at = excerpt.indexOf(quote); at >= 0; at = excerpt.indexOf(quote, at + 1)) {
+    if (word.test(quote[0]) && word.test(excerpt[at - 1] ?? "")) continue;
+    if (word.test(quote.at(-1)!) && word.test(excerpt[at + quote.length] ?? "")) continue;
+    return quote;
+  }
+}
+
+// Never synthesize a numerical range from endpoints in different studies.
+// Matching a number is necessary, but cannot establish that the metrics are the same.
+export function supportedWording(statement: string, quotes: string[]) {
+  const amounts = (s: string) => (s.match(/\d+(?:[.,]\d+)?(?:\s*%?\s*[-–—‑]\s*\d+(?:[.,]\d+)?)?\s*%?/gu) ?? [])
+    .map((x) => x.replace(/\s/g, "").replace(/[–—‑]/g, "-").replace(/,/g, "."));
+  const available = new Set(quotes.flatMap(amounts));
+  if (amounts(statement).some((amount) => !available.has(amount))) return false;
+  const absolute = /полностью|повсеместно|без исключени|\b(?:completely|fully|universally)\b/iu;
+  return !absolute.test(statement) || quotes.some((q) => absolute.test(q));
 }
 
 const claimText = z.string().trim().min(1).max(500).refine((value) => !/(?:https?:\/\/|www\.)/i.test(value));
@@ -29,6 +46,7 @@ export function verifyEvidence(raw: unknown, sources: Source[], observations: Ob
   }));
   for (const f of proposed?.findings ?? []) {
     if (!f || f.sourceIds.some((id) => !byId.get(id)?.evidenceQuote)) continue;
+    if (f.kind === "interpretation" && !supportedWording(f.statement, f.sourceIds.map((id) => byId.get(id)!.evidenceQuote!))) continue;
     findings.push({ ...f, sourceIds: [...new Set(f.sourceIds)] });
   }
 

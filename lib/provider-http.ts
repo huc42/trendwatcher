@@ -37,7 +37,7 @@ function retryDelay(res: Response, attempt: number): number {
 }
 
 /** Reads the body within the same timeout as the headers. Provider bodies never reach the client. */
-export async function fetchJson(url: string, init: RequestInit, opts: { timeoutMs: number; retries: number; service: string; signal?: AbortSignal; no429Retry?: boolean }) {
+export async function fetchJson(url: string, init: RequestInit, opts: { timeoutMs: number; retries: number; service: string; signal?: AbortSignal; no429Retry?: boolean; onRemainingRequests?: (value: number) => void }) {
   let lastErr: EngineError | undefined;
   for (let attempt = 0; attempt <= opts.retries; attempt++) {
     opts.signal?.throwIfAborted();
@@ -59,7 +59,11 @@ export async function fetchJson(url: string, init: RequestInit, opts: { timeoutM
       if (attempt < opts.retries) await sleep(1000 * (attempt + 1), undefined, { signal: opts.signal });
       continue;
     }
-    if (res.ok) return body;
+    if (res.ok) {
+      const remaining = res.headers.get("x-ratelimit-remaining-requests");
+      if (remaining && /^\d{1,9}$/.test(remaining)) opts.onRemainingRequests?.(Number(remaining));
+      return body;
+    }
     const diagnostic = z.object({
       error: z.union([z.string(), z.object({ message: z.string().optional(), code: z.string().optional() })]).optional(),
       detail: z.object({ error: z.string().optional() }).optional(),

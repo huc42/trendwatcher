@@ -5,7 +5,7 @@ import { z } from "zod";
 import { EngineError, fetchJson, limiter } from "./provider-http";
 export { EngineError } from "./provider-http";
 
-export type ModelUsage = { model: string; inputTokens: number | null; outputTokens: number | null };
+export type ModelUsage = { model: string; inputTokens: number | null; outputTokens: number | null; remainingRequests?: number };
 
 const env = (k: string) => process.env[k]?.trim() || "";
 const LLM_BASE = () => (env("LLM_BASE_URL") || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
@@ -109,6 +109,7 @@ async function callOne(model: string, opts: CallOpts): Promise<string> {
 
 async function callOneRaw(model: string, opts: CallOpts) {
   return llmSlot(async () => {
+    let remainingRequests: number | undefined;
     const raw = await fetchJson(
       `${LLM_BASE()}/chat/completions`,
       {
@@ -127,7 +128,8 @@ async function callOneRaw(model: string, opts: CallOpts) {
           ...(providerName() === "Groq" ? reasoningParams(model, opts.reasoning) : {}),
         }),
       },
-      { timeoutMs: opts.timeoutMs ?? 50_000, retries: 1, service: `LLM (${providerName()})`, signal: opts.signal, no429Retry: true },
+      { timeoutMs: opts.timeoutMs ?? 50_000, retries: 1, service: `LLM (${providerName()})`, signal: opts.signal, no429Retry: true,
+        onRemainingRequests: (value) => { remainingRequests = value; } },
     );
     const data = z.object({
       usage: z.object({ prompt_tokens: z.number().nonnegative().optional(), completion_tokens: z.number().nonnegative().optional() }).nullish(),
@@ -136,7 +138,7 @@ async function callOneRaw(model: string, opts: CallOpts) {
         finish_reason: z.string().nullish(),
       })).min(1),
     }).safeParse(raw);
-    opts.onUsage?.({ model, inputTokens: data.data?.usage?.prompt_tokens ?? null, outputTokens: data.data?.usage?.completion_tokens ?? null });
+    opts.onUsage?.({ model, inputTokens: data.data?.usage?.prompt_tokens ?? null, outputTokens: data.data?.usage?.completion_tokens ?? null, remainingRequests });
     const choice = data.data?.choices[0];
     const text = choice?.message.content?.trim();
     if (choice?.finish_reason === "length") throw new EngineError("BAD_JSON", "Ответ модели обрезан по длине.");

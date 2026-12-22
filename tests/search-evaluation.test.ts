@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exactQuote, verifyEvidence } from "../lib/evidence";
+import { exactQuote, supportedWording, verifyEvidence } from "../lib/evidence";
+import { consolidateObservations } from "../lib/analytics";
 import { measureRun } from "../lib/evaluation";
 import { EngineError } from "../lib/provider-http";
 import { hitsToSources } from "../lib/sanitize";
@@ -10,6 +11,42 @@ import { ResearchInputSchema } from "../lib/types";
 
 const opts = { startDate: "2026-01-01", endDate: "2026-12-01", maxResults: 2, retries: 0 };
 const env = { ...process.env };
+
+test("Quotes must start and end on whole words, including when a valid match occurs later", () => {
+  const phrase = "screened by one recruiter";
+  assert.equal(exactQuote(phrase.slice(0, -1), phrase), undefined);
+  assert.equal(exactQuote(phrase.slice(1), phrase), undefined);
+  assert.equal(exactQuote(phrase, phrase + "s and then " + phrase + "."), phrase);
+  assert.equal(exactQuote("сокращение затрат", "сокращение затратный"), undefined);
+});
+
+test("Separate metrics cannot become a single range or an absolute interpretation", () => {
+  const q = ["Time to hire decreased by 30-50%.", "Time to shortlist decreased by up to 90%."];
+  assert.ok(!supportedWording("Интервью на 30–90 % быстрее", q));
+  assert.ok(!supportedWording("Ускорение на 9 %", q));
+  assert.ok(supportedWording("Время найма уменьшилось на 30–50 %", q));
+  assert.ok(!supportedWording("Агенты полностью заменили систему", ["The workflow is changing."]));
+  const sources = hitsToSources(q.map((content, i) => ({
+    url: `https://test.example/${i}`, publishedDate: null, title: "", content,
+  })), "q", "S").map((s) => ({ ...s, evidenceQuote: s.excerpt }));
+  const checked = verifyEvidence({findings: [
+    {kind: "interpretation", statement: "Сроки сократились на 30–90 %", sourceIds: ["S1", "S2"]},
+    {kind: "hypothesis", statement: "Проверим снижение на 15%", sourceIds: ["S1"]},
+  ]}, sources, []);
+  assert.deepEqual(checked.findings.map((f) => f.kind), ["reported_fact", "reported_fact", "hypothesis"]);
+});
+
+test("Reposted abstract with different title and origin hints counts as a single observation", () => {
+  const content = "A sufficiently long verbatim passage from the same study appears in two archives with different titles.";
+  const sources = hitsToSources(["University", "Journal"].map((title, i) => ({
+    url: `https://s${i}.example/paper`, publishedDate: null, title, content,
+  })), "q", "S").map((s) => ({ ...s, evidenceQuote: s.excerpt, originHint: s.title }));
+  const observations = sources.map((s) => ({
+    id: s.id, title: s.title, sourceIds: [s.id], primarySourceId: s.id, kind: "paper",
+    note: "", independence: "confirmed" as const,
+  }));
+  assert.equal(consolidateObservations(observations, sources).observations.length, 1);
+});
 
 test("Exa adapter sends matched limits and normalizes partial results, absent content and billed cost", async (t) => {
   process.env.EXA_API_KEY = "test-exa";

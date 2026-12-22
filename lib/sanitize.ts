@@ -4,7 +4,7 @@
  * all cross-references (trend → observation → source) point at existing ids, scores clamped 0–100.
  */
 import { z } from "zod";
-import { exactQuote, normalizeExcerpt, verifyEvidence } from "./evidence";
+import { exactQuote, normalizeExcerpt, supportedWording, verifyEvidence } from "./evidence";
 import { capEvidenceScore, consolidateObservations, splitObservations } from "./analytics";
 import {
   CampaignConceptSchema,
@@ -163,6 +163,7 @@ const RawAnalysis = z.object({
       category: str("Без категории"),
       shortDescription: str(),
       opportunity: str(),
+      productOpportunity: ProductOpportunitySchema.nullish().catch(null),
       overview: z.preprocess((v) => v ?? {}, z.object({
         description: str(),
         whatChanges: str(),
@@ -215,10 +216,17 @@ export function sanitizeAnalysis(raw: unknown, sources: Source[]) {
   const obsIds = new Set(observations.map((o) => o.id));
 
   // 3. trends: remap and validate observation ids; programmatic evidence cap
-  const trends: Omit<Trend, "productOpportunity" | "campaigns">[] = [];
+  const trends: Omit<Trend, "campaigns">[] = [];
+  let rejected = 0;
   p.trends.forEach((t, i) => {
     const ids = [...new Set(t.observationIds.flatMap((id) => remap.get(id)).filter((id) => obsIds.has(id)))];
     if (!ids.length || !t.name) return;
+    const linked = new Set(observations.filter((o) => ids.includes(o.id)).flatMap((o) => o.sourceIds));
+    const quotes = sources.filter((s) => linked.has(s.id) && s.evidenceQuote).map((s) => s.evidenceQuote!);
+    if (!supportedWording(t.name + " " + t.shortDescription, quotes)) {
+      rejected++;
+      return;
+    }
     const independent = observations.filter((o) => ids.includes(o.id) && o.independence === "confirmed").length;
     const cap = capEvidenceScore(t.scores.evidence.value, independent);
     trends.push({
@@ -227,6 +235,7 @@ export function sanitizeAnalysis(raw: unknown, sources: Source[]) {
       category: t.category,
       shortDescription: t.shortDescription,
       opportunity: t.opportunity,
+      productOpportunity: t.productOpportunity ?? null,
       overview: t.overview,
       observationIds: ids,
       scores: {
@@ -244,7 +253,7 @@ export function sanitizeAnalysis(raw: unknown, sources: Source[]) {
     evidence: verifyEvidence(raw, sources, observations),
     title: p.title,
     executiveSummary: p.executiveSummary,
-    limitations: p.limitations,
+    limitations: [...p.limitations, ...(rejected ? [`Исключено трендов с неподтверждёнными числами или обобщениями: ${rejected}.`] : [])],
     observations,
     trends,
   };
