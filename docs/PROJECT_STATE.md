@@ -1,6 +1,6 @@
 # Trendwatcher 2.0 — Increment 3 в работе
 
-Работа выполнена локально в форке `huc42/trendwatcher` на ветке `feature/research-engine`, основанной на `19fc7f6` из Increment 1. GitHub ранее подтвердил родительский репозиторий `fluxx102/trendwatcher` и права записи. В форке, upstream и исследованной истории лицензия не обнаружена. Публикация изменённой версии и PR остаются отложены до подтверждения разрешения. Upstream остался без изменений.
+Рабочий репозиторий — `huc42/trendwatcher`. Его адрес `https://github.com/huc42/trendwatcher.git` используется в `origin` для fetch и push. GitHub подтвердил аккаунт `huc42` и права записи. В форке опубликована ветка `claude/nifty-bell-84tqkk` на `828cc5a`. Разработка продолжается локально в `feature/research-engine` с сохранённой веткой `feature/product-recovery`. `fluxx102/trendwatcher` — исторический источник проекта. Лицензия в исследованной истории не обнаружена, публикация изменений ожидает подтверждения разрешения.
 
 ## Increment 3 — Live Validation & Research Quality
 

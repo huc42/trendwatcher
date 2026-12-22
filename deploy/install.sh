@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Trendwatcher — установка и запуск на своём сервере одной командой (Ubuntu/Debian).
-# Повторный запуск = обновление до последней версии.
+# Повторный запуск обновляет чистую рабочую копию через fast-forward.
 set -euo pipefail
-REPO="https://github.com/fluxx102/trendwatcher.git"
+REPO="https://github.com/huc42/trendwatcher.git"
 BRANCH="claude/nifty-bell-84tqkk"
 DIR="${TW_DIR:-$HOME/trendwatcher}"
 PORT="${PORT:-3000}"
@@ -18,8 +18,24 @@ command -v git >/dev/null || $SUDO apt-get install -y git
 node -v
 
 say "2/6 Код проекта → $DIR"
-if [ -d "$DIR/.git" ]; then git -C "$DIR" fetch -q origin "$BRANCH" && git -C "$DIR" checkout -q "$BRANCH" && git -C "$DIR" reset -q --hard "origin/$BRANCH"
-else git clone -q -b "$BRANCH" "$REPO" "$DIR"; fi
+if [ -e "$DIR/.git" ]; then
+  case "$(git -C "$DIR" remote get-url origin)" in
+    "$REPO"|https://github.com/huc42/trendwatcher|git@github.com:huc42/trendwatcher.git|git@github.com:huc42/trendwatcher|ssh://git@github.com/huc42/trendwatcher.git|ssh://git@github.com/huc42/trendwatcher) ;;
+    *)
+      printf 'В %s используется другой origin. Для новой установки укажите свободный TW_DIR.\n' "$DIR" >&2
+      exit 1
+      ;;
+  esac
+  if [ "$(git -C "$DIR" symbolic-ref --quiet --short HEAD)" != "$BRANCH" ] ||
+     [ -n "$(git -C "$DIR" status --porcelain)" ]; then
+    printf 'Для обновления нужна чистая рабочая копия на ветке %s. Проверьте git status в %s.\n' "$BRANCH" "$DIR" >&2
+    exit 1
+  fi
+  git -C "$DIR" fetch -q origin "$BRANCH"
+  git -C "$DIR" merge -q --ff-only FETCH_HEAD
+else
+  git clone -q -b "$BRANCH" "$REPO" "$DIR"
+fi
 cd "$DIR"
 
 say "3/6 Ключи (.env)"
