@@ -56,6 +56,7 @@ function requestJudge(question: string, facets: string[], attempts: SearchAttemp
       query,
       results: hits.map((h) => ({ title: h.title.slice(0, 100), url: h.url, excerpt: h.content.slice(0, 130) })),
     })),
+    reportAvailable: Boolean(report),
     evidence: report?.evidence,
     titles: report?.trends.map((t) => t.name),
     sources: report?.sources.filter((s) => s.evidenceQuote).map((s) => ({ id: s.id, quote: s.evidenceQuote, type: s.evidenceType })),
@@ -67,7 +68,11 @@ function requestJudge(question: string, facets: string[], attempts: SearchAttemp
     maxTokens: 700,
     signal: AbortSignal.timeout(45_000),
     onUsage,
-  }, (raw) => rating.parse(raw), 0);
+  }, (raw) => {
+    const parsed = rating.parse(raw);
+    const claims = report?.evidence?.findings.some((f) => f.kind !== "reported_fact");
+    return { ...parsed, groundedness: claims ? parsed.groundedness : null };
+  }, 0);
 }
 
 async function main() {
@@ -220,7 +225,7 @@ async function main() {
   if (flag("judge")) {
     for (const run of payload.runs) {
       const scenario = selected.find((c) => c.id === run.caseId);
-      if (!scenario || !run.attempts.some((a) => a.hits.length)) continue;
+      if (!scenario || !run.report || !run.attempts.some((a) => a.hits.length)) continue;
       try {
         run.judge = await requestJudge(`${scenario.geography} · ${scenario.market} · ${scenario.question}`, scenario.queries.map((q) => q.angle), run.attempts, run.report, (u) => run.judgeUsage.push(u));
       } catch (cause) {
@@ -244,6 +249,9 @@ async function main() {
       provider: provider.id,
       cases: runs.length,
       noResults: runs.filter((r) => r.status === "no_results").length,
+      completedWithoutQuotes: runs.filter((r) => r.report?.evidence?.sufficiency === "insufficient").length,
+      reportsWithClaims: runs.filter((r) => r.report?.evidence?.findings.some((f) => f.kind !== "reported_fact")).length,
+      queryCoverageIncludingFailures: mean(runs.map((r) => r.metrics.evidencedQueryCoverage ?? 0)),
       failureRate: proportion(runs.filter((r) => r.status === "failed").length, runs.length),
       latencyMs: mean(runs.map((r) => r.latencyMs)),
       searchCostUsd: mean(runs.map((r) => r.estimatedUsd.search)),

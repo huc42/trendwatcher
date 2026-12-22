@@ -4,7 +4,7 @@
  * all cross-references (trend → observation → source) point at existing ids, scores clamped 0–100.
  */
 import { z } from "zod";
-import { exactQuote, normalizeExcerpt, supportedWording, verifyEvidence } from "./evidence";
+import { exactQuote, normalizeExcerpt, quoteCandidates, supportedWording, verifyEvidence } from "./evidence";
 import { capEvidenceScore, consolidateObservations, splitObservations } from "./analytics";
 import {
   CampaignConceptSchema,
@@ -97,13 +97,14 @@ const RawEnrich = z.object({
   summary: str(),
   signal: str(),
   quote: z.string().nullish().catch(null),
+  quoteIndex: z.number().int().nonnegative().nullable().optional().catch(null),
   evidenceType: z.preprocess((v) => String(v ?? "other"), z.enum(EVIDENCE_TYPES).catch("other")),
   originHint: z.preprocess((v) => (v == null || v === "" || v === "null" ? null : String(v)), z.string().nullable()),
   geography: z.preprocess((v) => (v == null || v === "" || v === "null" ? null : String(v)), z.string().nullable()),
 });
 
 /** Applies the model's per-source enrichment; unknown ids are ignored, irrelevant sources dropped. */
-export function applyEnrichment(raw: unknown, sources: Source[]): { sources: Source[]; irrelevant: number } {
+export function applyEnrichment(raw: unknown, sources: Source[]) {
   const arr = Array.isArray((raw as { items?: unknown[] })?.items) ? (raw as { items: unknown[] }).items : Array.isArray(raw) ? raw : [];
   const byId = new Map<string, z.infer<typeof RawEnrich>>();
   for (const item of arr) {
@@ -124,7 +125,9 @@ export function applyEnrichment(raw: unknown, sources: Source[]): { sources: Sou
             ...s,
             sourceName: e.sourceName.slice(0, 120) || s.sourceName,
             summary: e.summary.slice(0, 450) || s.summary,
-            evidenceQuote: exactQuote(e.quote ?? "", s.excerpt ?? ""),
+            evidenceQuote: e.quoteIndex === undefined
+              ? exactQuote(e.quote ?? "", s.excerpt ?? "")
+              : e.quoteIndex === null ? undefined : quoteCandidates(s.excerpt ?? "")[e.quoteIndex],
             signal: e.signal.slice(0, 150) || "Описание сигнала недоступно.",
             evidenceType: e.evidenceType,
             originHint: e.originHint?.slice(0, 120) ?? null,
@@ -133,7 +136,7 @@ export function applyEnrichment(raw: unknown, sources: Source[]): { sources: Sou
         : { ...s, signal: "Описание сигнала недоступно (модель не обработала публикацию)." },
     );
   }
-  return { sources: kept, irrelevant };
+  return { sources: kept, irrelevant, unprocessed: sources.filter((s) => !byId.has(s.id)).length };
 }
 
 /* ---------- Analysis (clustering + scoring) ---------- */

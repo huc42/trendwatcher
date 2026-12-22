@@ -6,9 +6,29 @@ export const UNTRUSTED_EVIDENCE =
 
 export const normalizeExcerpt = (text: string) => text.replace(/\s+/gu, " ").trim();
 
+// Keep verbatim passages on the server. An index is local to one publication.
+export function quoteCandidates(excerpt: string) {
+  const candidates: string[] = [];
+  for (const sentence of normalizeExcerpt(excerpt).split(/\[?\.{3}\]?|…|(?<=[.!?;])\s+|(?<=[。！？；])|#{1,6}\s+/u)) {
+    let part = sentence.trim();
+    while (part.length > 260) {
+      const positions = [...part.slice(0, 260).matchAll(/[,，、:：]\s+/gu)]
+        .map((match) => match.index + match[0].length).filter((index) => index >= 60);
+      const cut = positions.at(-1);
+      if (!cut) break;
+      const quote = exactQuote(part.slice(0, cut), excerpt);
+      if (quote) candidates.push(quote);
+      part = part.slice(cut).trim();
+    }
+    const quote = exactQuote(part, excerpt);
+    if (quote) candidates.push(quote);
+  }
+  return [...new Set(candidates)].slice(0, 16);
+}
+
 export function exactQuote(value: string, excerpt: string) {
   const quote = normalizeExcerpt(value);
-  if (quote.length < 16 || quote.length > 180) return;
+  if (quote.length < 16 || quote.length > 260 || /…|\.{3}/u.test(quote)) return;
   const word = /[\p{L}\p{N}]/u;
   for (let at = excerpt.indexOf(quote); at >= 0; at = excerpt.indexOf(quote, at + 1)) {
     if (word.test(quote[0]) && word.test(excerpt[at - 1] ?? "")) continue;
@@ -24,6 +44,8 @@ export function supportedWording(statement: string, quotes: string[]) {
     .map((x) => x.replace(/\s/g, "").replace(/[–—‑]/g, "-").replace(/,/g, "."));
   const available = new Set(quotes.flatMap(amounts));
   if (amounts(statement).some((amount) => !available.has(amount))) return false;
+  const causal = /привод(?:ит|ят) к|привел[аои]? к|привёл к|вследствие|благодаря|\b(?:caused by|leads? to|resulted in)\b/iu;
+  if (causal.test(statement) && !quotes.some((q) => causal.test(q))) return false;
   const absolute = /полностью|повсеместно|без исключени|\b(?:completely|fully|universally)\b/iu;
   return !absolute.test(statement) || quotes.some((q) => absolute.test(q));
 }

@@ -11,7 +11,9 @@
     "test": "tsx --conditions=react-server --test tests/*.test.ts",
     "build:static": "node scripts/build-static.mjs",
     "benchmark": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/benchmark.ts",
-    "benchmark:review": "node --import tsx scripts/review-benchmark.ts"
+    "benchmark:review": "node --import tsx scripts/review-benchmark.ts",
+    "benchmark:replay": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/replay-benchmark.ts",
+    "benchmark:extract": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/extract-review.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.1.1",

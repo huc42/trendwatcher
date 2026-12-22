@@ -60,10 +60,10 @@ function installFetch() {
     prompts.push(user);
     if (user.includes("Сформируй ровно 6")) return chat({ queries: Array.from({ length: 6 }, (_, k) => ({ angle: `A${k}`, query: `q${k}` })) });
     if (sys.includes("Работаешь только с переданными фрагментами")) {
-      const ids = JSON.parse(user.split("Публикации:\n")[1].split("\n\n")[0]) as { id: string; title: string; excerpt: string }[];
+      const ids = JSON.parse(user.split("Публикации:\n")[1].split("\n\n")[0]) as { id: string; title: string; passages: unknown[] }[];
       return chat({
-        items: ids.map(({ id, title, excerpt }) => ({
-          id, quote: mode === "badQuote" ? "This phrase is absent from the source." : excerpt, relevant: true, sourceName: "Src", summary: `Summary of ${title}`, signal: "signal",
+        items: ids.map(({ id, title, passages }) => ({
+          id, quoteIndex: mode === "badQuote" ? passages.length : 0, relevant: true, sourceName: "Src", summary: `Summary of ${title}`, signal: "signal",
           evidenceType: /survey/i.test(title) && !/Outlet/.test(title) ? "primary_research" : /launch/i.test(title) ? "company_announcement" : "news",
           originHint: /survey/i.test(title) ? "Mobility Survey 2026" : `Launch ${id}`, geography: "Япония",
         })),
@@ -182,6 +182,18 @@ test("Not enough evidence → honest empty result (no trends), not an error and 
   assert.equal(r.trends.length, 0);
   assert.equal(r.mode, "live");
   assert.ok(r.sources.length > 0);
+});
+
+test("JSON validation failure at the provider obeys the bounded JSON retry budget", async () => {
+  let calls = 0;
+  globalThis.fetch = async () => ++calls === 1
+    ? json({ error: { code: "json_validate_failed", message: "provider output" } }, 400)
+    : chat({ ok: true });
+  assert.deepEqual(await callJson({ instructions: "JSON", input: "" }, (data) => data), { ok: true });
+  assert.equal(calls, 2);
+  calls = 0;
+  await assert.rejects(callJson({ instructions: "JSON", input: "" }, (data) => data, 0), { code: "BAD_JSON" });
+  assert.equal(calls, 1);
 });
 
 test("Daily quota on first model → falls back to next model", async () => {

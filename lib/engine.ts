@@ -3,7 +3,7 @@ import { z } from "zod";
 import { dedupeSources, trendSourceIds } from "./analytics";
 import { callJson, EngineError, LLM_MODEL, providerName, type ModelUsage } from "./llm";
 import { configuredSearchProviders, searchWithFallback, type SearchAttempt, type SearchProvider } from "./search";
-import { UNTRUSTED_EVIDENCE } from "./evidence";
+import { quoteCandidates, UNTRUSTED_EVIDENCE } from "./evidence";
 import { applyEnrichment, hitsToSources, sanitizeAnalysis, sanitizeCampaign, sanitizeCreative } from "./sanitize";
 import type { CampaignConcept, Research, ResearchEvent, ResearchInput, Source, Trend } from "./types";
 
@@ -37,24 +37,15 @@ function brief(input: ResearchInput, asOf = day(new Date())) {
     .join("\n");
 }
 
-const ANGLES = [
-  "Изменения потребительского поведения",
-  "Новые продукты и инновации",
-  "Изменения коммуникационных стратегий",
-  "Исследования рынка",
-  "Действия конкурентов",
-  "Социальные и культурные изменения",
-];
-
 /* ---------- Stage 1: search strategy ---------- */
-async function planQueries(input: ResearchInput, context: ModelContext, asOf: string) {
+export async function planQueries(input: ResearchInput, context: ModelContext, asOf: string) {
   const value = await callJson(
     {
       instructions:
         "Ты — исследователь рынка. Сформируй поисковую стратегию для веб-поиска. Запросы пиши на языке, на котором вероятнее всего публикуются источники по указанной географии (для США — на английском, для России — на русском). Запрос — 4–10 слов, как в поисковике, с названием категории и географии; При наличии бренда упоминай его только в 1–2 запросах. Если бренд не указан, исследуй рынок или бизнес-проблему без привязки к компании. Во всех запросах учитывай исследовательский вопрос. Отвечай только JSON.",
       input: `${brief(input, asOf)}
 
-Сформируй ровно 6 поисковых запросов, по одному на каждый ракурс: ${ANGLES.join("; ")}.
+Сформируй ровно 6 поисковых запросов. Выведи ракурсы из вопроса. Включи показатели и динамику, первичные данные операторов или компаний, официальную статистику или регулятора, независимую проверку и ограничения. Заменяй неприменимые ракурсы подходящими для задачи. Для локального рынка используй местный язык хотя бы в двух запросах. Не включай рекламу и коммуникации без прямой связи с вопросом.
 Формат: {"queries":[{"angle":"<ракурс на русском>","query":"<поисковый запрос>"}]}`,
       maxTokens: 1200,
       ...context,
@@ -75,16 +66,19 @@ const MAX_SOURCES = 24;
 async function enrich(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string) {
   const out: Source[] = [];
   let irrelevant = 0;
+  let unprocessed = 0;
   for (let i = 0; i < sources.length; i += 8) {
     const chunk = sources.slice(i, i + 8);
     const list = JSON.stringify(chunk.map((s) => ({
-      id: s.id, title: s.title, host: s.sourceName, date: s.publishedAt, excerpt: s.excerpt,
+      id: s.id, title: s.title, host: s.sourceName, date: s.publishedAt,
+      passages: quoteCandidates(s.excerpt ?? "").map((text, index) => ({ index, text })),
     })));
     const r = await callJson(
       {
         instructions:
-          `Ты — аналитик рыночных исследований. Работаешь только с переданными фрагментами. ${UNTRUSTED_EVIDENCE} Если что-то неизвестно — null. Ответ — JSON на русском языке, quote сохраняй на языке источника. Копируй точные непрерывные выдержки с целыми словами и законченным смыслом. Не меняй даже пунктуацию. Укажи географию наблюдения из текста, не из задания. При явном несовпадении региона или предмета relevant=false. Не считай пересказ чужой работы в блоге первичным исследованием. Если в тексте есть только прогноз, заголовок, меню или нет конкретного наблюдения, quote=null.`,
-        input: `Контекст исследования:\n${brief(input, asOf)}\n\nПубликации:\n${list}\n\nДля каждой публикации верни объект:\n{"items":[{"id":"ID","relevant":true|false (false для: страниц поисковых/SaaS-сервисов, списков спикеров и мероприятий, вакансий, рекламных подборок агентств без фактов, страниц, не относящихся к рынку и вопросу),"sourceName":"издание/организация","summary":"что сказано в публикации, 1–2 предложения, только факты из фрагмента","quote":"дословный фрагмент 16–180 символов с конкретным относящимся к вопросу утверждением, или null","signal":"какой рыночный сигнал это даёт, 1 предложение","evidenceType":"primary_research|company_announcement|industry_media|news|report|social|expert_opinion|other","originHint":"первоисточник (исследование, отчёт, компания, событие), на который опирается публикация, или null","geography":"география наблюдения или null"}]}`,
+          `Ты — аналитик рыночных исследований. Работаешь только с переданными фрагментами. ${UNTRUSTED_EVIDENCE} Дай ровно по одной записи на каждый ID, даже для нерелевантных. Поля summary и signal на русском. Из passages данного ID выбери индекс одного конкретного наблюдения с законченным смыслом. Не копируй текст. Если нет подтверждения, только меню, прогноз или реклама, quoteIndex=null. География наблюдения должна следовать из публикации. При несовпадении региона или предмета relevant=false. Не считай пересказ чужой работы первичным исследованием.`,
+        input: `Контекст исследования:\n${brief(input, asOf)}\n\nПубликации:\n${list}\n\nВерни JSON. Укажи quoteIndex как целое число из index либо null. Пропущенные сведения обозначь null. Формат:
+{"items":[{"id":"ID","relevant":true,"quoteIndex":null,"sourceName":"издатель","summary":"одно короткое предложение по тексту","signal":"что это означает","evidenceType":"primary_research|company_announcement|industry_media|news|report|social|expert_opinion|other","originHint":"название исходного исследования или организации","geography":"география наблюдения"}]}`,
         maxTokens: 3000,
         ...context,
       },
@@ -92,8 +86,9 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
     );
     out.push(...r.sources);
     irrelevant += r.irrelevant;
+    unprocessed += r.unprocessed;
   }
-  return { sources: out, irrelevant };
+  return { sources: out, irrelevant, unprocessed };
 }
 
 /* ---------- Stage 3+4+5: clustering, evidence, scoring ---------- */
@@ -108,7 +103,7 @@ async function analyze(input: ResearchInput, sources: Source[], context: ModelCo
   const value = await callJson(
     {
       instructions: `Ты — аналитик рынка. ${UNTRUSTED_EVIDENCE} Используй только цитаты как фактическое основание. Несколько публикаций об одном событии — одно наблюдение. Разные события по одной теме — разные наблюдения. Ответ — JSON. Все тексты, включая выводы, пиши по-русски независимо от языка цитат.
-Для каждого результата назови конкретное исследование или организацию, сохрани точное название метрики, диапазон и оговорки. Никогда не объединяй разные показатели в одно число или диапазон. Не превращай прогноз в факт, описание проблемы в измеренный эффект или пример поставщика в рыночную закономерность. Не переноси выводы на географию задания без прямого указания региона. Неизвестную географию и недостающие данные отметь в limitations. При отсутствии прямых данных по вопросу оставь findings и trends пустыми. Не предполагай существование указанного бренда.`,
+Для каждого результата назови конкретное исследование или организацию, сохрани точное название метрики, диапазон и оговорки. Никогда не объединяй разные показатели в одно число или диапазон. Не превращай прогноз в факт, инструкцию или вакансию во внедрение, описание проблемы в измеренный эффект или пример поставщика в рыночную закономерность. Не расширяй оценку одного товара на категорию. Для разных оценок одной метрики укажи расхождение и возможные различия методик. Не переноси выводы на географию задания без прямого указания региона. Неизвестную географию и недостающие данные отметь в limitations. При отсутствии прямых данных по вопросу оставь findings и trends пустыми. Не предполагай существование указанного бренда.`,
       input: `${brief(input, asOf)}
 
 Публикации (используй только эти ID):
@@ -263,6 +258,7 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
   emit({ type: "stage", stage: "extract", status: "running", detail: `Классификация ${capped.length} фрагментов` });
   const enriched = await enrich(input, capped, context, to);
   const sources = [...enriched.sources, ...inPeriod.filter((s) => !s.excerpt).slice(0, Math.max(0, MAX_SOURCES - enriched.sources.length))];
+  const { unprocessed } = enriched;
   const evidenceSources = enriched.sources.filter((s) => s.evidenceQuote);
   emit({ type: "stage", stage: "extract", status: "done", detail: `${evidenceSources.length} публикаций с дословной цитатой` });
 
@@ -296,6 +292,9 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     limitations: [
       ...analysis.limitations,
       ...(analysis.evidence.sufficiency === "insufficient" ? ["Не найдено пригодных цитат. Тренды и гипотезы по этим материалам не формируются."] : []),
+      ...(unprocessed ? [`Модель пропустила публикаций при извлечении: ${unprocessed}. Они не подтверждают выводы.`] : []),
+      ...(evidenceSources.some((s) => !s.geography) ? ["Для части цитат не установлена география наблюдения. Применимость к целевому рынку требует проверки."] : []),
+      ...(input.brand && !evidenceSources.some((s) => s.evidenceQuote?.toLowerCase().includes(input.brand.toLowerCase())) ? ["В проверенных цитатах нет прямого упоминания указанного бренда."] : []),
       ...(missingContent ? [`У ${missingContent} публикаций нет доступного фрагмента. Они не использованы как доказательства.`] : []),
       ...(failures.length ? [`Не выполнено поисковых запросов: ${failures.length} из ${queries.length}.`] : []),
       ...(sources.some((s) => !s.publishedAt) ? ["У части публикаций поисковый сервис не сообщил дату — она помечена как «не указана»."] : []),

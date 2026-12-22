@@ -71,6 +71,8 @@ export async function fetchJson(url: string, init: RequestInit, opts: { timeoutM
     const error = diagnostic.data?.error;
     const msg = typeof error === "string" ? error : error?.message ?? diagnostic.data?.detail?.error ?? "";
     if (res.status === 401 || res.status === 403) throw new EngineError("AUTH", `${opts.service} отклонил ключ доступа (${res.status}). Проверьте ключ на сервере.`);
+    if (res.status === 400 && opts.no429Retry && typeof error === "object" && error.code === "json_validate_failed")
+      throw new EngineError("BAD_JSON", "Провайдер отклонил невалидный JSON модели.");
     if (res.status === 402 || res.status === 432 || res.status === 433 || (res.status === 429 && /per day|\bTPD\b|\bRPD\b|daily|quota/i.test(msg)))
       throw new EngineError("QUOTA", `${opts.service}: исчерпан лимит провайдера.`);
     if (opts.no429Retry && (res.status === 404 || (typeof error === "object" && /^(model_not_found|model_decommissioned)$/.test(error.code ?? ""))))

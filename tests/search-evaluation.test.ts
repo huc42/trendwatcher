@@ -1,16 +1,60 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exactQuote, supportedWording, verifyEvidence } from "../lib/evidence";
+import { exactQuote, quoteCandidates, supportedWording, verifyEvidence } from "../lib/evidence";
 import { consolidateObservations } from "../lib/analytics";
 import { measureRun } from "../lib/evaluation";
 import { EngineError } from "../lib/provider-http";
-import { hitsToSources } from "../lib/sanitize";
+import { extractReviewPages } from "../lib/review-extraction";
+import { applyEnrichment, hitsToSources } from "../lib/sanitize";
 import { configuredSearchProviders, exa, searchWithFallback, tavily, type SearchProvider } from "../lib/search";
 import cases from "../evaluation/cases.json";
 import { ResearchInputSchema } from "../lib/types";
 
 const opts = { startDate: "2026-01-01", endDate: "2026-12-01", maxResults: 2, retries: 0 };
 const env = { ...process.env };
+
+test("Targeted extraction is bounded, ignores unrelated URLs and preserves missing evidence", async (t) => {
+  process.env.TAVILY_API_KEY = "test-key";
+  t.after(() => { process.env = { ...env }; });
+  const sources = hitsToSources(["first", "second"].map((name) => ({
+    url: `https://${name}.example/paper`, title: name, content: "A sufficiently long exact quote.", publishedDate: null,
+  })), "q", "S").map((s) => ({...s, evidenceQuote: s.excerpt}));
+  const stub = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.tavily.com/extract");
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.extract_depth, "basic");
+    assert.deepEqual(body.urls, sources.map((s) => s.url));
+    return Response.json({usage: {credits: 1}, results: [
+      {url: sources[0].url, raw_content: sources[0].excerpt + " Additional information."},
+      {url: "https://elsewhere.example/", raw_content: "not requested"},
+    ]});
+  });
+  await assert.rejects(extractReviewPages([...sources, ...sources, ...sources], "q"));
+  await assert.rejects(extractReviewPages([{...sources[0], url: "https://127.0.0.1/"}], "q"));
+  await assert.rejects(extractReviewPages([{...sources[0], verification: "demo"}], "q"));
+  const result = await extractReviewPages(sources, "q");
+  assert.equal(stub.mock.callCount(), 1);
+  assert.equal(result.credits, 1);
+  assert.deepEqual(result.pages.map((p) => p.quoteFound), [true, null]);
+  assert.equal(result.pages[1].text, "");
+});
+
+test("Indexed extraction keeps contiguous quotes local to a single source across languages", () => {
+  const first = "Аналитики оценивают объём за год в 10,5 миллиарда рублей.";
+  const second = "数据分析表明不同区域的门店需要不同的商品库存。";
+  const excerpt = first + " [...] " + second;
+  assert.deepEqual(quoteCandidates(excerpt), [first, second]);
+  assert.equal(exactQuote(excerpt, excerpt), undefined);
+  const sources = hitsToSources([excerpt, first, second, first].map((content, i) => ({
+    url: `https://test.example/${i}`, publishedDate: null, title: "", content,
+  })), "q", "S");
+  const result = applyEnrichment({ items: [
+    { id: "S1", quoteIndex: 1 }, { id: "S2", quoteIndex: 1, quote: first },
+    { id: "S3", quoteIndex: null, quote: second },
+  ] }, sources);
+  assert.deepEqual(result.sources.map((s) => s.evidenceQuote), [second, undefined, undefined, undefined]);
+  assert.equal(result.unprocessed, 1);
+});
 
 test("Quotes must start and end on whole words, including when a valid match occurs later", () => {
   const phrase = "screened by one recruiter";
@@ -34,6 +78,13 @@ test("Separate metrics cannot become a single range or an absolute interpretatio
     {kind: "hypothesis", statement: "Проверим снижение на 15%", sourceIds: ["S1"]},
   ]}, sources, []);
   assert.deepEqual(checked.findings.map((f) => f.kind), ["reported_fact", "reported_fact", "hypothesis"]);
+});
+
+test("A sales share and station density in one sentence do not establish causality", () => {
+  const quote = "According to the latest market update on regional infrastructure, the study area, where 95.9% of new sales were electric, still operates at approximately 85 vehicles per fast charging point.";
+  assert.deepEqual(quoteCandidates(quote), [quote]);
+  assert.ok(!supportedWording("Доля электромобилей 95,9 % приводит к плотному покрытию сети.", [quote]));
+  assert.ok(supportedWording("На станцию приходится около 85 машин.", [quote]));
 });
 
 test("Reposted abstract with different title and origin hints counts as a single observation", () => {
