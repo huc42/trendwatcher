@@ -2,16 +2,10 @@ import "server-only";
 import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 
-/**
- * Providers (all server-side, keys never reach the client):
- *  - Search: Tavily (https://api.tavily.com) — returns real URLs; free plan available.
- *  - LLM: any OpenAI-compatible Chat Completions API (Groq by default; also OpenRouter, Gemini, OpenAI).
- */
-export class EngineError extends Error {
-  constructor(public code: string, message: string, public retryMs?: number) {
-    super(message);
-  }
-}
+import { EngineError, fetchJson, limiter } from "./provider-http";
+export { EngineError } from "./provider-http";
+
+export type ModelUsage = { model: string; inputTokens: number | null; outputTokens: number | null };
 
 const env = (k: string) => process.env[k]?.trim() || "";
 const LLM_BASE = () => (env("LLM_BASE_URL") || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
@@ -28,7 +22,6 @@ export function hasLlmConfig() {
 }
 
 export const hasLlmKey = () => !!env("LLM_API_KEY");
-export const hasSearchKey = () => !!env("TAVILY_API_KEY");
 export const providerName = () => {
   const host = URL.parse(LLM_BASE())?.hostname;
   if (host === "api.groq.com") return "Groq";
@@ -39,88 +32,8 @@ export const providerName = () => {
 };
 
 /* ---------------- Concurrency limiter (respects free-tier TPM) ---------------- */
-function limiter(max: number) {
-  let active = 0;
-  const queue: (() => void)[] = [];
-  return async <T>(fn: () => Promise<T>): Promise<T> => {
-    if (active < max) active++;
-    else await new Promise<void>((resolve) => queue.push(resolve));
-    try {
-      return await fn();
-    } finally {
-      const next = queue.shift();
-      if (next) next();
-      else active--;
-    }
-  };
-}
 const concurrency = Number(env("LLM_CONCURRENCY"));
 const llmSlot = limiter(Number.isInteger(concurrency) && concurrency > 0 ? concurrency : 3);
-const searchSlot = limiter(3);
-
-/** Parses retry-after / x-ratelimit-reset-* style values ("2.5s", "1m3s", "12") into ms. */
-function retryDelay(res: Response, attempt: number): number {
-  const h = res.headers.get("retry-after") ?? res.headers.get("x-ratelimit-reset-tokens") ?? res.headers.get("x-ratelimit-reset-requests");
-  if (h) {
-    const m = h.match(/^(?:(\d+)m)?(?:([\d.]+)s?)?$/);
-    if (m) {
-      const ms = (Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0)) * 1000;
-      if (ms > 0) return Math.min(ms + 250, 20_000);
-    }
-  }
-  return Math.min(1500 * 2 ** attempt, 12_000);
-}
-
-/** Reads the body within the same timeout as the headers. Provider bodies never reach the client. */
-async function fetchJson(url: string, init: RequestInit, opts: { timeoutMs: number; retries: number; service: string; signal?: AbortSignal; no429Retry?: boolean }) {
-  let lastErr: EngineError | undefined;
-  for (let attempt = 0; attempt <= opts.retries; attempt++) {
-    opts.signal?.throwIfAborted();
-    const timeout = AbortSignal.timeout(opts.timeoutMs);
-    const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
-    let res: Response;
-    let body: unknown;
-    try {
-      res = await fetch(url, { ...init, signal, redirect: "error", cache: "no-store" });
-      body = await res.json().catch((error: unknown) => {
-        signal.throwIfAborted();
-        if (error instanceof SyntaxError) return null;
-        throw error;
-      });
-    } catch (e) {
-      opts.signal?.throwIfAborted();
-      const timedOut = timeout.aborted || (e instanceof Error && e.name === "TimeoutError");
-      lastErr = new EngineError(timedOut ? "TIMEOUT" : "NETWORK", timedOut ? `${opts.service}: превышено время ожидания ответа.` : `${opts.service}: сетевая ошибка.`);
-      if (attempt < opts.retries) await sleep(1000 * (attempt + 1), undefined, { signal: opts.signal });
-      continue;
-    }
-    if (res.ok) return body;
-    const diagnostic = z.object({
-      error: z.union([z.string(), z.object({ message: z.string().optional(), code: z.string().optional() })]).optional(),
-      detail: z.object({ error: z.string().optional() }).optional(),
-    }).safeParse(body);
-    const error = diagnostic.data?.error;
-    const msg = typeof error === "string" ? error : error?.message ?? diagnostic.data?.detail?.error ?? "";
-    if (res.status === 401 || res.status === 403) throw new EngineError("AUTH", `${opts.service} отклонил ключ доступа (${res.status}). Проверьте ключ на сервере.`);
-    if (res.status === 432 || res.status === 433 || (res.status === 429 && /per day|\bTPD\b|\bRPD\b|daily|quota/i.test(msg)))
-      throw new EngineError("QUOTA", `${opts.service}: исчерпан лимит провайдера.`);
-    if (opts.no429Retry && (res.status === 404 || (typeof error === "object" && /^(model_not_found|model_decommissioned)$/.test(error.code ?? ""))))
-      throw new EngineError("MODEL_UNAVAILABLE", `${opts.service}: проверьте URL и доступность модели в LLM_MODEL.`);
-    if (res.status === 413 || /request too large/i.test(msg)) throw new EngineError("TOO_LARGE", `${opts.service}: запрос слишком большой для лимита модели.`);
-    if (res.status === 429 && opts.no429Retry)
-      throw new EngineError("RATE_LIMIT", `${opts.service}: превышен лимит запросов, попробуйте через минуту.`, retryDelay(res, 0));
-    if (res.status === 429 || res.status >= 500) {
-      lastErr = res.status === 429
-        ? new EngineError("RATE_LIMIT", `${opts.service}: превышен лимит запросов, попробуйте через минуту.`)
-        : new EngineError("API_ERROR", `${opts.service}: временная ошибка сервиса (${res.status}).`);
-      if (attempt < opts.retries) await sleep(retryDelay(res, attempt), undefined, { signal: opts.signal });
-      continue;
-    }
-    throw new EngineError("API_ERROR", `${opts.service}: запрос отклонён (HTTP ${res.status}).`);
-  }
-  throw lastErr ?? new EngineError("API_ERROR", `${opts.service}: неизвестная ошибка.`);
-}
-
 /* ---------------- LLM ---------------- */
 
 export async function callModel(opts: CallOpts): Promise<string> {
@@ -162,7 +75,7 @@ export async function callModel(opts: CallOpts): Promise<string> {
 }
 let rr = 0;
 
-type CallOpts = { instructions: string; input: string; json?: boolean; timeoutMs?: number; maxTokens?: number; reasoning?: "low" | "medium"; signal?: AbortSignal };
+type CallOpts = { instructions: string; input: string; json?: boolean; timeoutMs?: number; maxTokens?: number; reasoning?: "low" | "medium"; signal?: AbortSignal; onUsage?: (usage: ModelUsage) => void };
 
 /** Keep hidden reasoning short (it counts against free-tier token limits); "medium" only for the clustering step. */
 function reasoningParams(model: string, level: "low" | "medium" = "low"): Record<string, unknown> {
@@ -216,11 +129,13 @@ async function callOneRaw(model: string, opts: CallOpts) {
       { timeoutMs: opts.timeoutMs ?? 50_000, retries: 1, service: `LLM (${providerName()})`, signal: opts.signal, no429Retry: true },
     );
     const data = z.object({
+      usage: z.object({ prompt_tokens: z.number().nonnegative().optional(), completion_tokens: z.number().nonnegative().optional() }).nullish(),
       choices: z.array(z.object({
         message: z.object({ content: z.string().nullable() }),
         finish_reason: z.string().nullish(),
       })).min(1),
     }).safeParse(raw);
+    opts.onUsage?.({ model, inputTokens: data.data?.usage?.prompt_tokens ?? null, outputTokens: data.data?.usage?.completion_tokens ?? null });
     const choice = data.data?.choices[0];
     const text = choice?.message.content?.trim();
     if (choice?.finish_reason === "length") throw new EngineError("BAD_JSON", "Ответ модели обрезан по длине.");
@@ -258,53 +173,4 @@ export async function callJson<T>(opts: Parameters<typeof callModel>[0], validat
   }
   if (lastErr instanceof EngineError) throw lastErr;
   throw new EngineError("BAD_JSON", "Ответ модели не прошёл валидацию.");
-}
-
-/* ---------------- Search (Tavily) ---------------- */
-
-export interface SearchHit {
-  title: string;
-  url: string;
-  content: string;
-  publishedDate: string | null;
-  score: number;
-}
-
-export async function webSearch(query: string, opts: { startDate: string; endDate: string; topic?: "general" | "news"; maxResults?: number; signal?: AbortSignal }): Promise<SearchHit[]> {
-  if (!hasSearchKey()) throw new EngineError("NO_API_KEY", "На сервере не настроен ключ поискового API (TAVILY_API_KEY).");
-  return searchSlot(async () => {
-    const raw = await fetchJson(
-      "https://api.tavily.com/search",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${env("TAVILY_API_KEY")}` },
-        body: JSON.stringify({
-          query: query.slice(0, 380),
-          topic: opts.topic ?? "general",
-          search_depth: "basic",
-          max_results: opts.maxResults ?? 6,
-          start_date: opts.startDate,
-          end_date: opts.endDate,
-          include_published_date: true,
-          include_answer: false,
-          include_raw_content: false,
-          include_images: false,
-        }),
-      },
-      { timeoutMs: 15_000, retries: 1, service: "Поиск (Tavily)", signal: opts.signal },
-    );
-    const data = z.object({
-      results: z.array(z.object({
-        title: z.string().min(1),
-        url: z.string().min(1),
-        content: z.string().nullish(),
-        published_date: z.string().nullish(),
-        score: z.number().optional(),
-      })),
-    }).safeParse(raw);
-    if (!data.success) throw new EngineError("BAD_SEARCH_RESPONSE", "Tavily вернул некорректный ответ.");
-    return data.data.results.map((r) => ({
-      title: r.title, url: r.url, content: r.content ?? "", publishedDate: r.published_date ?? null, score: r.score ?? 0,
-    }));
-  });
 }

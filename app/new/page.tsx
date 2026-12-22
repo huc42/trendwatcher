@@ -23,6 +23,7 @@ const PRESETS: { name: string; market: string; questions: string[] }[] = [
 const STAGES: { id: StageId; label: string; hint: string }[] = [
   { id: "plan", label: "Поисковая стратегия", hint: "6 ракурсов: поведение, инновации, коммуникации, исследования, конкуренты, культура" },
   { id: "search", label: "Сбор публикаций", hint: "Веб-поиск; принимаются только URL из фактических результатов" },
+  { id: "extract", label: "Извлечение и классификация", hint: "Фрагменты и дословные цитаты доступных публикаций" },
   { id: "cluster", label: "Кластеризация и перепечатки", hint: "Публикации → независимые наблюдения → тренды" },
   { id: "score", label: "Проверка доказательств и скоринг", hint: "5 компонентов, итог рассчитывается программно" },
   { id: "creative", label: "Гипотезы и кампании", hint: "Продуктовая гипотеза и концепция кампании для каждого тренда" },
@@ -30,7 +31,7 @@ const STAGES: { id: StageId; label: string; hint: string }[] = [
 ];
 
 type StageState = Record<StageId, { status: "idle" | "running" | "done" | "error"; detail?: string }>;
-const initialStages = (): StageState => ({ plan: { status: "idle" }, search: { status: "idle" }, cluster: { status: "idle" }, score: { status: "idle" }, creative: { status: "idle" }, report: { status: "idle" } });
+const initialStages = (): StageState => ({ plan: { status: "idle" }, search: { status: "idle" }, extract: { status: "idle" }, cluster: { status: "idle" }, score: { status: "idle" }, creative: { status: "idle" }, report: { status: "idle" } });
 
 export default function ResearchStudio() {
   const router = useRouter();
@@ -179,7 +180,7 @@ export default function ResearchStudio() {
             <Field label="Рынок или продуктовая категория">
               <input className={inputCls} value={form.market} onChange={(e) => set("market", e.target.value)} placeholder="Напр.: городской велотранспорт" />
             </Field>
-            <Field label="Бренд">
+            <Field label="Бренд" optional>
               <input className={inputCls} value={form.brand} onChange={(e) => set("brand", e.target.value)} placeholder="Название исследуемого бренда" />
             </Field>
             <div className="sm:col-span-2">

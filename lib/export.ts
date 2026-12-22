@@ -1,5 +1,5 @@
 import { EVIDENCE_TYPE_LABELS, PRIORITY_META, SCORE_LABELS, SCORE_WEIGHTS, fmtDate, priorityOf, trendEvidence, trendObservations, trendScore, EVIDENCE_META } from "./analytics";
-import type { CampaignConcept, Research, ScoreKey, Trend } from "./types";
+import { FINDING_LABELS, type CampaignConcept, type Research, type ScoreKey, type Trend } from "./types";
 
 export function campaignBrief(r: Research, t: Trend, c: CampaignConcept): string {
   const src = new Map(r.sources.map((s) => [s.id, s]));
@@ -8,7 +8,7 @@ export function campaignBrief(r: Research, t: Trend, c: CampaignConcept): string
     `Бренд: ${r.input.brand} · Рынок: ${r.input.market} · География: ${r.input.geography}`,
     `Тренд: ${t.name} (Trend Score ${trendScore(t.scores)})`,
     r.mode === "demo" ? "\n> ДЕМО: концепция построена на синтетических данных.\n" : "",
-    `## Подтверждённые рыночные факты`,
+    `## Утверждения со ссылками на источники`,
     ...c.evidenceLinks.map((l) => `- ${l.claim} — ${l.sourceIds.map((id) => { const s = src.get(id); return s ? `${s.sourceName}${s.url ? ` (${s.url})` : ""}` : id; }).join("; ")}`),
     `\n## Творческая гипотеза (сгенерировано AI)`,
     `- Инсайт: ${c.insight}`,
@@ -30,6 +30,10 @@ export function campaignBrief(r: Research, t: Trend, c: CampaignConcept): string
 
 export function researchToMarkdown(r: Research): string {
   const src = new Map(r.sources.map((s) => [s.id, s]));
+  const citations = (ids: string[]) => ids.flatMap((id) => {
+    const url = src.get(id)?.url;
+    return url && /^https?:\/\//i.test(url) ? [`[${id}](<${url}>)`] : [];
+  }).join(" ");
   const lines: string[] = [
     `# ${r.title}`,
     r.mode === "demo" ? "> **ДЕМОНСТРАЦИОННОЕ ИССЛЕДОВАНИЕ.** Все публикации синтетические и не являются реальными источниками.\n" : "",
@@ -40,6 +44,11 @@ export function researchToMarkdown(r: Research): string {
     `- Вопрос: ${r.input.question}`,
     `- Дата: ${fmtDate(r.createdAt)}${r.model ? ` · модель: ${r.model}` : ""}`,
     `\n## Executive summary\n${r.executiveSummary}`,
+    ...(r.evidence ? [
+      "\n## Выводы и доказательства",
+      ...r.evidence.findings.map((f) => `- **${FINDING_LABELS[f.kind]}**. ${f.statement} ${citations(f.sourceIds)}`),
+      ...r.evidence.contradictions.map((c) => `- **Возможное противоречие**. ${c.issue} ${citations(c.sourceIds)}`),
+    ] : []),
     `\n## Ограничения\n${r.limitations.map((l) => `- ${l}`).join("\n")}`,
   ];
   for (const t of [...r.trends].sort((a, b) => trendScore(b.scores) - trendScore(a.scores))) {

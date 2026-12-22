@@ -4,7 +4,7 @@ export const PERIODS = [30, 90, 180, 365] as const;
 
 export const ResearchInputSchema = z.object({
   market: z.string().trim().min(2, "Укажите рынок или категорию").max(200),
-  brand: z.string().trim().min(1, "Укажите бренд").max(120),
+  brand: z.string().trim().max(120).optional().default(""),
   brandDescription: z.string().trim().max(1000).optional().default(""),
   geography: z.string().trim().min(2, "Укажите географию").max(120),
   periodDays: z.union([z.literal(30), z.literal(90), z.literal(180), z.literal(365)]),
@@ -41,6 +41,9 @@ export const SourceSchema = z.object({
   originHint: z.string().nullable(), // presumed primary source (study / event)
   verification: z.enum(["verified", "unverified", "demo"]),
   query: z.string().nullable().optional(),
+  searchProvider: z.string().optional(),
+  excerpt: z.string().optional(),
+  evidenceQuote: z.string().optional(),
 });
 export type Source = z.infer<typeof SourceSchema>;
 
@@ -121,12 +124,32 @@ export const TrendSchema = z.object({
 });
 export type Trend = z.infer<typeof TrendSchema>;
 
+export const ResearchEvidenceSchema = z.object({
+  sufficiency: z.enum(["insufficient", "limited", "corroborated"]),
+  findings: z.array(z.object({
+    kind: z.enum(["reported_fact", "interpretation", "hypothesis"]),
+    statement: z.string(),
+    sourceIds: z.array(z.string()).min(1),
+  })),
+  contradictions: z.array(z.object({
+    issue: z.string(),
+    sourceIds: z.tuple([z.string(), z.string()]),
+  })),
+});
+export type ResearchEvidence = z.infer<typeof ResearchEvidenceSchema>;
+export const FINDING_LABELS = {
+  reported_fact: "Цитата источника",
+  interpretation: "Интерпретация",
+  hypothesis: "Гипотеза",
+};
+
 export const ResearchSchema = z.object({
   id: z.string(),
   createdAt: z.string(),
   mode: z.enum(["demo", "live"]),
   model: z.string().nullable(),
   input: ResearchInputSchema,
+  evidence: ResearchEvidenceSchema.optional(),
   title: z.string(),
   executiveSummary: z.string(),
   searchQueries: z.array(z.object({ angle: z.string(), query: z.string() })),
@@ -137,13 +160,14 @@ export const ResearchSchema = z.object({
   stats: z.object({
     rawResults: z.number(), // publications returned by search before dedup
     duplicateUrls: z.number(), // exact URL duplicates removed
-    unverifiedDropped: z.number(), // items dropped: URL not present in actual search citations
+    unverifiedDropped: z.number(),
+    missingContent: z.number().optional(),
   }),
 });
 export type Research = z.infer<typeof ResearchSchema>;
 
 /** Streaming events from /api/research */
-export type StageId = "plan" | "search" | "cluster" | "score" | "creative" | "report";
+export type StageId = "plan" | "search" | "extract" | "cluster" | "score" | "creative" | "report";
 export type ResearchEvent =
   | { type: "stage"; stage: StageId; status: "running" | "done" | "error"; detail?: string }
   | { type: "result"; research: Research }

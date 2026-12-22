@@ -1,0 +1,110 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { exactQuote, verifyEvidence } from "../lib/evidence";
+import { measureRun } from "../lib/evaluation";
+import { EngineError } from "../lib/provider-http";
+import { hitsToSources } from "../lib/sanitize";
+import { configuredSearchProviders, exa, searchWithFallback, tavily, type SearchProvider } from "../lib/search";
+import cases from "../evaluation/cases.json";
+import { ResearchInputSchema } from "../lib/types";
+
+const opts = { startDate: "2026-01-01", endDate: "2026-12-01", maxResults: 2, retries: 0 };
+const env = { ...process.env };
+
+test("Exa adapter sends matched limits and normalizes partial results, absent content and billed cost", async (t) => {
+  process.env.EXA_API_KEY = "test-exa";
+  t.after(() => { process.env = { ...env }; });
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.exa.ai/search");
+    assert.equal(new Headers(init.headers).get("authorization"), "Bearer test-exa");
+    const body = JSON.parse(String(init.body));
+    assert.deepEqual(body, {
+      query: "Test research question", type: "auto", numResults: 2,
+      startPublishedDate: "2026-01-01T00:00:00.000Z", endPublishedDate: "2026-12-01T23:59:59.999Z",
+      contents: { highlights: true },
+    });
+    return Response.json({ costDollars: { total: 0.007 }, results: [
+      { title: "Report", url: "https://a.example/report", highlights: ["The reported percentage was 22%."] },
+      { title: null, url: "https://b.example/report" },
+      { invalid: true },
+    ] });
+  });
+  const result = await searchWithFallback([exa], "Test research question", opts);
+  assert.deepEqual(result.hits.map((hit) => hit.content), ["The reported percentage was 22%.", ""]);
+  assert.equal(result.costUsd, 0.007);
+});
+
+test("Configured order is preserved and provider failures fall back, while a genuine empty search does not", async (t) => {
+  process.env.SEARCH_PROVIDERS = "exa,tavily";
+  process.env.EXA_API_KEY = "test-exa";
+  process.env.TAVILY_API_KEY = "test-tavily";
+  t.after(() => { process.env = { ...env }; });
+  assert.deepEqual(configuredSearchProviders().map((p) => p.id), ["exa", "tavily"]);
+  let fail = true;
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url.includes("exa") && fail) return Response.json({}, { status: 402 });
+    return Response.json({ results: [] });
+  });
+  const attempts: string[] = [];
+  assert.equal((await searchWithFallback([exa, tavily], "q", opts, (a) => attempts.push(`${a.provider}:${a.error}`))).provider, "tavily");
+  assert.deepEqual(attempts, ["exa:QUOTA", "tavily:null"]);
+  fail = false;
+  assert.equal((await searchWithFallback([exa, tavily], "q", opts)).provider, "exa");
+  process.env.SEARCH_PROVIDERS = "brave";
+  assert.throws(configuredSearchProviders, { code: "SEARCH_CONFIG" });
+});
+
+test("Fallback stops once the request is cancelled", async () => {
+  const request = new AbortController();
+  const provider: SearchProvider = {
+    id: "stub", label: "stub", configured: () => true,
+    async search() { request.abort(); throw new EngineError("TIMEOUT", "timeout"); },
+  };
+  await assert.rejects(searchWithFallback([provider, tavily], "q", { ...opts, signal: request.signal }), { name: "AbortError" });
+});
+
+test("Claims require validated citations and possible contradictions require two different quoted sources", () => {
+  const contents = ["A benchmark measured a 10% gain.", "A matched benchmark showed no gain."];
+  const sources = hitsToSources(contents.map((content, i) => ({
+    url: `https://source${i}.example/a`, title: "Bench", content, publishedDate: "2026-07-01",
+  })), "q", "S").map((source) => ({ ...source, evidenceQuote: source.excerpt }));
+  assert.equal(exactQuote("Invented result from the source.", sources[0].excerpt!), undefined);
+  const assessment = verifyEvidence({
+    findings: [
+      { kind: "interpretation", statement: "The experiments disagree.", sourceIds: ["S1", "S2"] },
+      { kind: "hypothesis", statement: "Unsupported by the evidence", sourceIds: ["S1", "unknown"] },
+      { kind: "interpretation", statement: "https://fabricated.example/", sourceIds: ["S2"] },
+    ],
+    contradictions: [
+      { issue: "Different results", sourceIds: ["S1", "S2"] },
+      { issue: "Duplicate pair", sourceIds: ["S2", "S1"] },
+      { issue: "Same source", sourceIds: ["S1", "S1"] },
+    ],
+  }, sources, sources.map((s) => ({ id: s.id, title: "", kind: "", primarySourceId: s.id, sourceIds: [s.id], independence: "confirmed", note: "" })));
+  assert.equal(assessment.sufficiency, "limited");
+  assert.deepEqual(assessment.findings.map((f) => f.kind), ["reported_fact", "reported_fact", "interpretation"]);
+  assert.deepEqual(assessment.contradictions.map((c) => c.sourceIds), [["S1", "S2"]]);
+});
+
+test("Benchmark cases validate and deterministic metrics preserve unknown data and deduplicate tracking URLs", () => {
+  assert.equal(cases.length, 8);
+  assert.ok(cases.every((entry) => ResearchInputSchema.safeParse({ ...entry, periodDays: 365 }).success));
+  assert.ok(!JSON.stringify(cases).includes("Pedigree"));
+  const run = measureRun([{
+    provider: "tavily", query: "q", latencyMs: 200, costUsd: null, credits: 1, error: null,
+    hits: [
+      { url: "https://report.example/a?utm_source=abc", title: "AI evidence", publishedDate: "2026-10-17", content: "Research report" },
+      { url: "https://report.example/a", title: "AI evidence", publishedDate: "2026-10-17", content: "Research report" },
+      { url: "https://other.example/b", title: "Unrelated", publishedDate: null, content: "" },
+    ],
+  }], [{ model: "test", inputTokens: 10, outputTokens: null }], null, ["ai"], opts.startDate, opts.endDate, 1);
+  assert.equal(run.uniqueUrls, 2);
+  assert.equal(run.lexicalRelevanceProxy, 0.5);
+  assert.equal(run.knownDateShare, 0.5);
+  assert.equal(run.freshnessWithinWindow, 1);
+  assert.equal(run.inputTokens, 10);
+  assert.equal(run.outputTokens, null);
+  assert.equal(run.searchCostUsd, null);
+  assert.equal(run.searchCredits, 1);
+  assert.equal(run.evidencedQueryCoverage, null);
+});

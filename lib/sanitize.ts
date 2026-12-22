@@ -4,6 +4,7 @@
  * all cross-references (trend → observation → source) point at existing ids, scores clamped 0–100.
  */
 import { z } from "zod";
+import { exactQuote, normalizeExcerpt, verifyEvidence } from "./evidence";
 import { capEvidenceScore, consolidateObservations, splitObservations } from "./analytics";
 import {
   CampaignConceptSchema,
@@ -54,26 +55,31 @@ const hostOf = (u: string) => {
  * Converts raw search-API hits into Sources. URLs and dates come ONLY from the search API;
  * the model later adds summaries and classification but can never introduce a URL or a date.
  */
-export function hitsToSources(hits: { title: string; url: string; content: string; publishedDate: string | null }[], query: string, idPrefix: string): Source[] {
+export function hitsToSources(hits: { title: string; url: string; content: string; publishedDate: string | null }[], query: string, idPrefix: string, searchProvider?: string): Source[] {
   const out: Source[] = [];
   hits.forEach((h, i) => {
     let url: string;
     try {
-      url = new URL(h.url).toString();
+      const parsed = new URL(h.url);
+      if (parsed.username || parsed.password) return;
+      url = parsed.toString();
     } catch {
       return;
     }
     if (!/^https?:/.test(url)) return;
     // Pages of search/data vendors describe the tool, not the market.
     if (/(^|\.)(tavily\.com|google\.com|bing\.com)$/.test(new URL(url).hostname)) return;
+    const excerpt = normalizeExcerpt(h.content).slice(0, 600);
     out.push({
       id: `${idPrefix}${i + 1}`,
-      title: h.title.slice(0, 300),
+      title: h.title.slice(0, 140) || hostOf(url),
       url,
       sourceName: hostOf(url),
       publishedAt: normalizeDate(h.publishedDate),
       geography: null,
-      summary: h.content.replace(/\s+/g, " ").trim().slice(0, 600) || "Краткое содержание недоступно.",
+      summary: excerpt || "Краткое содержание недоступно.",
+      excerpt,
+      searchProvider,
       signal: "",
       evidenceType: "other",
       originHint: null,
@@ -90,6 +96,7 @@ const RawEnrich = z.object({
   sourceName: str(),
   summary: str(),
   signal: str(),
+  quote: z.string().nullish().catch(null),
   evidenceType: z.preprocess((v) => String(v ?? "other"), z.enum(EVIDENCE_TYPES).catch("other")),
   originHint: z.preprocess((v) => (v == null || v === "" || v === "null" ? null : String(v)), z.string().nullable()),
   geography: z.preprocess((v) => (v == null || v === "" || v === "null" ? null : String(v)), z.string().nullable()),
@@ -116,11 +123,12 @@ export function applyEnrichment(raw: unknown, sources: Source[]): { sources: Sou
         ? {
             ...s,
             sourceName: e.sourceName.slice(0, 120) || s.sourceName,
-            summary: e.summary || s.summary,
-            signal: e.signal || "Описание сигнала недоступно.",
+            summary: e.summary.slice(0, 450) || s.summary,
+            evidenceQuote: exactQuote(e.quote ?? "", s.excerpt ?? ""),
+            signal: e.signal.slice(0, 150) || "Описание сигнала недоступно.",
             evidenceType: e.evidenceType,
-            originHint: e.originHint,
-            geography: e.geography,
+            originHint: e.originHint?.slice(0, 120) ?? null,
+            geography: e.geography?.slice(0, 100) ?? null,
           }
         : { ...s, signal: "Описание сигнала недоступно (модель не обработала публикацию)." },
     );
@@ -233,6 +241,7 @@ export function sanitizeAnalysis(raw: unknown, sources: Source[]) {
     });
   });
   return {
+    evidence: verifyEvidence(raw, sources, observations),
     title: p.title,
     executiveSummary: p.executiveSummary,
     limitations: p.limitations,

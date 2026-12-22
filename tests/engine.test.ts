@@ -18,7 +18,7 @@ const input: ResearchInput = {
   question: "Как меняется спрос на компактные электровелосипеды?", audience: "",
 };
 
-type Mode = "ok" | "empty" | "searchFail" | "auth" | "quotaThenFallback" | "noTrends" | "badSearch" | "badAnalysis";
+type Mode = "ok" | "empty" | "searchFail" | "auth" | "quotaThenFallback" | "noTrends" | "badSearch" | "badAnalysis" | "noExcerpt" | "badQuote";
 let mode: Mode = "ok";
 let searchCalls = 0;
 const modelsUsed: string[] = [];
@@ -44,9 +44,9 @@ function installFetch() {
       const i = searchCalls;
       return json({
         results: [
-          { title: "Survey: bikes replace car trips", url: "https://research.org/survey?utm_source=feed", content: "Mobility Survey 2026 finds…", published_date: recent, score: 0.9 },
-          { title: `Outlet ${i} covers the mobility survey`, url: `https://outlet${i}.com/news`, content: "According to Mobility Survey 2026…", published_date: recent, score: 0.8 },
-          { title: `Brand ${i} launches fresh line`, url: `https://brand${i}.com/press`, content: "Launch…", published_date: null, score: 0.7 },
+          { title: "Survey: bikes replace car trips", url: "https://research.org/survey?utm_source=feed", content: mode === "noExcerpt" ? "" : "Mobility Survey 2026 finds more commuter trips by bike.", published_date: recent, score: 0.9 },
+          { title: `Outlet ${i} covers the mobility survey`, url: `https://outlet${i}.com/news`, content: mode === "noExcerpt" ? "" : "According to Mobility Survey 2026, commuters are switching.", published_date: recent, score: 0.8 },
+          { title: `Brand ${i} launches a compact bicycle`, url: `https://brand${i}.com/press`, content: mode === "noExcerpt" ? "" : `Brand ${i} launched a compact e-bike this year.`, published_date: null, score: 0.7 },
           { title: "Ancient article", url: `https://old${i}.com/x`, content: "old", published_date: old, score: 0.5 },
         ],
       });
@@ -60,10 +60,10 @@ function installFetch() {
     prompts.push(user);
     if (user.includes("Сформируй ровно 6")) return chat({ queries: Array.from({ length: 6 }, (_, k) => ({ angle: `A${k}`, query: `q${k}` })) });
     if (sys.includes("Работаешь только с переданными фрагментами")) {
-      const ids = [...user.matchAll(/^\[(S\d+_\d+)\] (.*)$/gm)].map((m) => ({ id: m[1], title: m[2] }));
+      const ids = JSON.parse(user.split("Публикации:\n")[1].split("\n\n")[0]) as { id: string; title: string; excerpt: string }[];
       return chat({
-        items: ids.map(({ id, title }) => ({
-          id, relevant: true, sourceName: "Src", summary: `Summary of ${title}`, signal: "signal",
+        items: ids.map(({ id, title, excerpt }) => ({
+          id, quote: mode === "badQuote" ? "This phrase is absent from the source." : excerpt, relevant: true, sourceName: "Src", summary: `Summary of ${title}`, signal: "signal",
           evidenceType: /survey/i.test(title) && !/Outlet/.test(title) ? "primary_research" : /launch/i.test(title) ? "company_announcement" : "news",
           originHint: /survey/i.test(title) ? "Mobility Survey 2026" : `Launch ${id}`, geography: "Япония",
         })),
@@ -71,10 +71,9 @@ function installFetch() {
     }
     if (user.includes("Сгруппируй публикации")) {
       if (mode === "badAnalysis") return chat({ title: "Incomplete response" });
-      const lines = user.split("\n").filter((l) => l.startsWith("[S"));
-      const id = (l: string) => l.match(/\[(S\d+_\d+)\]/)![1];
-      const study = lines.filter((l) => /survey/i.test(l)).map(id);
-      const launch = lines.filter((l) => /launch/i.test(l)).map(id);
+      const items = JSON.parse(user.split("Публикации (используй только эти ID):\n")[1].split("\n\n")[0]) as { id: string; origin: string }[];
+      const study = items.filter((item) => /survey/i.test(item.origin)).map((item) => item.id);
+      const launch = items.filter((item) => /launch/i.test(item.origin)).map((item) => item.id);
       const observations = [
         ...study.map((s, k) => ({ id: `OS${k}`, title: "study", kind: "survey", primarySourceId: s, sourceIds: [s], independence: "confirmed" })),
         ...launch.map((s, k) => ({ id: `OL${k}`, title: "launch", kind: "launch", primarySourceId: s, sourceIds: [s], independence: "confirmed" })),
@@ -86,7 +85,7 @@ function installFetch() {
       ];
       return chat({ title: "T", executiveSummary: "E", limitations: ["L"], observations, trends });
     }
-    const firstId = user.match(/\[(S\d+_\d+)\]/)?.[1] ?? "none";
+    const firstId = user.match(/"id":"(S\d+_\d+)"/)?.[1] ?? "none";
     return chat({
       productOpportunity: { insight: "i", problem: "p", solution: "s", audience: "a", hypothesis: "h", quickTest: "q", successMetric: "m", risks: ["r"] },
       campaign: { name: "C", insight: "i", tension: "t", bigIdea: "b", keyMessage: "k", slogan: "s", audience: "a", toneOfVoice: "t", channels: [{ channel: "TV", role: "r" }], creatives: [{ format: "f", title: "t", description: "d" }], socialPost: "p", videoConcept: "v", abTest: "ab", kpis: ["k"], evidenceLinks: [{ claim: "c", sourceIds: [firstId, "FAKE"] }] },
@@ -99,6 +98,8 @@ beforeEach(() => {
   process.env.TAVILY_API_KEY = "test-search";
   process.env.LLM_MODEL = "model-a,model-b";
   delete process.env.LLM_BASE_URL;
+  delete process.env.SEARCH_PROVIDERS;
+  delete process.env.EXA_API_KEY;
   process.env.ALLOWED_ORIGINS = "https://huc42.github.io";
   delete process.env.RESEARCH_PER_IP_PER_HOUR;
   delete process.env.MAX_CONCURRENT_RESEARCH;
@@ -132,7 +133,7 @@ test("Happy path: dedup, period filter, reprint merge, campaigns linked to real 
     assert.ok(t.campaigns[0].evidenceLinks.every((l) => l.sourceIds.every((id) => r.sources.some((s) => s.id === id))));
   }
   const done = events.filter((e) => e.type === "stage" && e.status === "done").map((e) => (e as { stage: string }).stage);
-  assert.deepEqual(done, ["plan", "search", "cluster", "score", "creative", "report"]);
+  assert.deepEqual(done, ["plan", "search", "extract", "cluster", "score", "creative", "report"]);
 });
 
 test("Two different requests produce independent research ids and inputs", async () => {
@@ -333,4 +334,24 @@ test("Campaign generation requires evidence before calling the model", async () 
   assert.equal(response.status, 422);
   assert.equal((await response.json()).code, "INSUFFICIENT_EVIDENCE");
   assert.equal(modelsUsed.length, before);
+});
+
+test("Unavailable content produces a weak report with no trends or generated facts", async () => {
+  mode = "noExcerpt";
+  const report = await runResearch({ ...input, brand: "" }, () => {});
+  assert.equal(report.input.brand, "");
+  assert.equal(report.evidence?.sufficiency, "insufficient");
+  assert.equal(report.sources.length, 13);
+  assert.equal(report.stats.missingContent, 13);
+  assert.deepEqual(report.trends, []);
+  assert.equal(modelsUsed.length, 1, "only the planner used the model");
+});
+
+test("Invented quotes cannot become evidence or feed trend generation", async () => {
+  mode = "badQuote";
+  const report = await runResearch(input, () => {});
+  assert.equal(report.evidence?.sufficiency, "insufficient");
+  assert.deepEqual(report.evidence?.findings, []);
+  assert.deepEqual(report.trends, []);
+  assert.ok(report.sources.every((s) => !s.evidenceQuote));
 });

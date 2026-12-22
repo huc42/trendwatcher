@@ -9,6 +9,7 @@ import { TrendExplorer } from "@/components/TrendExplorer";
 import { researchKpis } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { useResearch } from "@/lib/store";
+import { FINDING_LABELS } from "@/lib/types";
 
 function Dashboard() {
   const id = useSearchParams().get("id") ?? "";
@@ -17,6 +18,13 @@ function Dashboard() {
   if (!research)
     return <EmptyState icon={<SearchX className="h-5 w-5" />} title="Исследование не найдено" text="Возможно, оно было удалено или сохранено в другом браузере. Исследования хранятся локально в вашем браузере." action={<LinkButton href="/new" variant="primary">Новое исследование</LinkButton>} />;
 
+  const sourcesById = new Map(research.sources.map((s) => [s.id, s]));
+  const sourceLinks = (sourceIds: string[]) => sourceIds.map((id) => {
+    const source = sourcesById.get(id);
+    return source?.url && /^https?:\/\//i.test(source.url) ? (
+      <a className="ml-1 underline" key={id} href={source.url} target="_blank" rel="noreferrer" title={source.title}>[{id}]</a>
+    ) : null;
+  });
   const k = researchKpis(research);
   const kpis = [
     { label: "Тренды", value: k.trends, icon: TrendingUp, hint: "Рыночные явления, подтверждённые наблюдениями" },
@@ -52,6 +60,28 @@ function Dashboard() {
         </Card>
         <p className="mt-2 text-xs text-ink-4 md:hidden">Пять публикаций об одном исследовании — одно независимое наблюдение; перепечатки не усиливают тренд.</p>
       </section>
+
+      {research.evidence && (
+        <section className="mb-12">
+          <SectionTitle title="Выводы и доказательства" />
+          <Card className="space-y-4 p-5 text-sm">
+            <p className="font-medium">
+              {{ insufficient: "Недостаточно данных", limited: "Ограниченная доказательная база", corroborated: "Есть несколько независимых датированных наблюдений" }[research.evidence.sufficiency]}
+            </p>
+            {research.evidence.findings.map((item, index) => (
+              <div key={index}>
+                <span className="font-medium">{FINDING_LABELS[item.kind]}</span>
+                <p>{item.statement} {sourceLinks(item.sourceIds)}</p>
+              </div>
+            ))}
+            {research.evidence.contradictions.map(({ issue, sourceIds }) => (
+              <p key={sourceIds.join(":")} className="text-amber">
+                Возможное противоречие. {issue} {sourceLinks(sourceIds)}
+              </p>
+            ))}
+          </Card>
+        </section>
+      )}
 
       {research.trends.length === 0 ? (
         <EmptyState icon={<AlertCircle className="h-5 w-5" />} title="Тренды не сформированы" text="Найденных публикаций оказалось недостаточно для выделения трендов. Попробуйте расширить период или географию." action={<LinkButton href="/new" variant="primary">Изменить запрос</LinkButton>} />
