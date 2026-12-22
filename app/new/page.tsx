@@ -1,6 +1,7 @@
 "use client";
 import { researchHref } from "@/lib/routes";
-import { HAS_BACKEND, STATUS_TEXT, apiUrl, fetchStatus, type ServiceStatus } from "@/lib/api";
+import { HAS_BACKEND, STATUS_TEXT, apiUrl, fetchStatus, liveHeaders, type ServiceStatus } from "@/lib/api";
+import { LiveAccess } from "@/components/LiveAccess";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleDashed, FlaskConical, Loader2, Play, Sparkles, X } from "lucide-react";
@@ -49,6 +50,8 @@ function StudioForm() {
   const [stages, setStages] = useState<StageState>(initialStages);
   const [failure, setFailure] = useState<{ code: string; message: string } | null>(null);
   const [status, setStatus] = useState<ServiceStatus | null>(null);
+  const [code, setCode] = useState("");
+  const protectedLive = status?.accessRequired || failure?.code === "ACCESS_REQUIRED";
   const abortRef = useRef<AbortController | null>(null);
 
   const [revision, setRevision] = useState<"ready" | "missing" | null>(null);
@@ -106,7 +109,7 @@ function StudioForm() {
     abortRef.current = ac;
     const deadline = AbortSignal.timeout(285_000);
     try {
-      const res = await fetch(apiUrl("/api/research"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed.data), signal: AbortSignal.any([ac.signal, deadline]) });
+      const res = await fetch(apiUrl("/api/research"), { method: "POST", redirect: "error", headers: liveHeaders(code), body: JSON.stringify(parsed.data), signal: AbortSignal.any([ac.signal, deadline]) });
       if (!res.ok || !res.body) {
         const e = await res.json().catch(() => ({ code: "HTTP", message: `Сервер исследований вернул ошибку (${res.status}).` }));
         setFailure(e);
@@ -247,8 +250,9 @@ function StudioForm() {
             </div>
           )}
 
+          {protectedLive && <LiveAccess value={code} onChange={setCode} />}
           <div className="mt-6 grid gap-2 border-t border-line pt-5 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
-            <Button variant="primary" size="lg" onClick={run} loading={running}>
+            <Button variant="primary" size="lg" onClick={run} loading={running} disabled={status?.reason === "live_disabled" || (!!protectedLive && !code.trim())}>
               {!running && <Play className="h-4 w-4" />} Запустить исследование
             </Button>
             {running ? (

@@ -18,7 +18,9 @@ function modelList() {
 export const LLM_MODEL = () => modelList().join(", ");
 export function hasLlmConfig() {
   const url = URL.parse(LLM_BASE());
-  return !!url && ["https:", "http:"].includes(url.protocol) && !url.search && !url.hash && modelList().length > 0;
+  if (!url || url.username || url.password || url.search || url.hash) return false;
+  const loopback = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return (url.protocol === "https:" || loopback) && modelList().length > 0;
 }
 
 export const hasLlmKey = () => !!env("LLM_API_KEY");

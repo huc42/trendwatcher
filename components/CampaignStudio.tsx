@@ -7,7 +7,8 @@ import { campaignBrief } from "@/lib/export";
 import { publicSourceUrl } from "@/lib/report";
 import { DEMO_ALTERNATIVES } from "@/lib/demo";
 import { store } from "@/lib/store";
-import { HAS_BACKEND, STATUS_TEXT, apiUrl } from "@/lib/api";
+import { HAS_BACKEND, STATUS_TEXT, apiUrl, liveHeaders } from "@/lib/api";
+import { LiveAccess } from "./LiveAccess";
 import { trendSourceIds } from "@/lib/analytics";
 import type { CampaignConcept, Research, Trend } from "@/lib/types";
 
@@ -98,6 +99,9 @@ export function CampaignStudio({ research, trend }: { research: Research; trend:
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const campaigns = trend.campaigns;
+  const [code, setCode] = useState("");
+  const [protectedLive, setProtectedLive] = useState(false);
+  const access = protectedLive && research.mode === "live" && <LiveAccess value={code} onChange={setCode} />;
   const c = campaigns[Math.min(active, campaigns.length - 1)];
 
   async function copy() {
@@ -137,10 +141,12 @@ export function CampaignStudio({ research, trend }: { research: Research; trend:
       const res = await fetch(apiUrl("/api/campaign"), {
         method: "POST",
         signal: AbortSignal.timeout(165_000),
-        headers: { "Content-Type": "application/json" },
+        headers: liveHeaders(code),
+        redirect: "error",
         body: JSON.stringify({ action, input: research.input, trend, sources: tSources(), existing: campaigns }),
       });
       const data = await res.json().catch(() => null);
+      if (res.status === 401) setProtectedLive(true);
       if (!res.ok || !data?.campaign) throw new Error(data?.message ?? `Некорректный ответ сервера (${res.status}).`);
       if (action === "alternative") {
         updateTrend({ campaigns: [...campaigns, data.campaign] });
@@ -159,7 +165,8 @@ export function CampaignStudio({ research, trend }: { research: Research; trend:
   if (!c)
     return (
       <div className="rounded-xl border border-dashed border-line-2 bg-surface px-6 py-10 text-center">
-        <p className="text-base text-ink-3">Для этого тренда концепция кампании не была сгенерирована (ошибка модели на этапе генерации).</p>
+        <p className="text-base text-ink-3">В отчёте нет концепции кампании для этого тренда.</p>
+        {access}
         <Button className="mt-4" variant="primary" loading={busy === "regen"} onClick={() => call("regenerate")}><RefreshCw className="h-4 w-4" /> Сгенерировать гипотезу и кампанию</Button>
         {err && <p className="mt-3 text-sm text-rose">{err}</p>}
       </div>
@@ -188,6 +195,7 @@ export function CampaignStudio({ research, trend }: { research: Research; trend:
           </Button>
         </div>
       </div>
+      {access}
       {err && <div role="alert" className="mb-4 animate-fade-in rounded-lg border border-amber/30 bg-amber-soft px-4 py-2.5 text-sm text-amber">{err}</div>}
       {busy === "alt" ? (
         <div className="space-y-3" aria-busy="true" aria-label="Генерация концепции">

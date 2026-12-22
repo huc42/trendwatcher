@@ -103,6 +103,7 @@ beforeEach(() => {
   process.env.ALLOWED_ORIGINS = "https://huc42.github.io";
   delete process.env.RESEARCH_PER_IP_PER_HOUR;
   delete process.env.MAX_CONCURRENT_RESEARCH;
+  delete process.env.LIVE_ACCESS_TOKEN;
   mode = "ok";
   prompts.length = 0;
   searchWindows.length = 0;
@@ -326,7 +327,7 @@ test("LLM timeout applies while reading the response body", async () => {
   }
 });
 
-const researchRequest = () => new Request("http://localhost/api/research", { method: "POST", body: JSON.stringify(input) });
+const researchRequest = () => new Request("http://localhost/api/research", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
 
 test("Status checks configuration without spending provider quota, and missing keys return HTTP 503", async () => {
   const checked = await getStatus(new Request("http://localhost/api/status")).json();
@@ -373,6 +374,7 @@ test("Campaign generation requires evidence before calling the model", async () 
   const before = modelsUsed.length;
   const response = await postCampaign(new Request("http://localhost/api/campaign", {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action: "regenerate", input, trend: research.trends[0], sources: [] }),
   }));
   assert.equal(response.status, 422);
