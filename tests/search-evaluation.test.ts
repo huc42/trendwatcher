@@ -108,3 +108,19 @@ test("Benchmark cases validate and deterministic metrics preserve unknown data a
   assert.equal(run.searchCredits, 1);
   assert.equal(run.evidencedQueryCoverage, null);
 });
+
+test("Different reprint domains cannot establish independent corroboration from one primary publisher", () => {
+  const sources = hitsToSources([
+    { title: "Study A", url: "https://publisher.example/a", content: "Study A reports different data.", publishedDate: "2026-03-01" },
+    { title: "Study B", url: "https://publisher.example/b", content: "Study B reports related data.", publishedDate: "2026-03-10" },
+    { title: "Reprint", url: "https://reprint.example/a", content: "A reprint of the earlier study.", publishedDate: "2026-03-11" },
+  ], "q", "S").map((source) => ({ ...source, evidenceQuote: source.excerpt }));
+  const observations = [
+    { id: "O1", title: "", kind: "", primarySourceId: "S1", sourceIds: ["S1", "S3"], independence: "confirmed" as const, note: "" },
+    { id: "O2", title: "", kind: "", primarySourceId: "S2", sourceIds: ["S2"], independence: "confirmed" as const, note: "" },
+  ];
+  assert.equal(verifyEvidence({}, sources, observations).sufficiency, "limited");
+  const distinctPrimaryPublishers = sources.map((source) =>
+    source.id === "S2" ? { ...source, url: "https://other.example/b" } : source);
+  assert.equal(verifyEvidence({}, distinctPrimaryPublishers, observations).sufficiency, "corroborated");
+});

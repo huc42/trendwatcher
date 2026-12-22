@@ -17,6 +17,15 @@ const rating = z.object({
   notes: z.string().max(600),
 });
 const expertSchema = z.array(rating.extend({ caseId: z.string(), provider: z.enum(["tavily", "exa"]) }));
+type Smoke = {
+  check: string;
+  status: string;
+  error: string | null;
+  latencyMs: number;
+  costUsd?: number | null;
+  credits?: number | null;
+  usage?: ModelUsage[];
+};
 const maxResults = 6;
 const providers = [tavily, exa];
 
@@ -98,7 +107,7 @@ async function main() {
     cases: selected,
     status: !flag("live") || missing.length ? "blocked" : "running",
     blockers: [...missing.map((name) => `Missing ${name}`), ...(!flag("live") ? ["Live execution is opt-in (--live)."] : [])],
-    smoke: [] as { check: string; status: string; error: string | null }[],
+    smoke: [] as Smoke[],
     runs: [] as Run[],
     comparison: [] as unknown[],
   };
@@ -121,25 +130,30 @@ async function main() {
   const end = asOf;
   const start = new Date(Date.parse(end) - payload.periodDays * 864e5).toISOString().slice(0, 10);
   for (const provider of providers) {
+    const started = performance.now();
+    let charges: Pick<Smoke, "costUsd" | "credits"> = { costUsd: null, credits: null };
     try {
       const result = await searchWithFallback([provider], selected[0].queries[0].query, {
         startDate: start, endDate: end, maxResults: 1, retries: 0, signal: AbortSignal.timeout(20_000),
       });
+      charges = { costUsd: result.costUsd, credits: result.credits };
       if (!result.hits.some((h) => h.content.trim())) throw new EngineError("NO_RESULTS", "No usable excerpt in smoke result.");
-      payload.smoke.push({ check: provider.id, status: "passed", error: null });
+      payload.smoke.push({ check: provider.id, status: "passed", error: null, latencyMs: Math.round(performance.now() - started), ...charges });
     } catch (error) {
-      payload.smoke.push({ check: provider.id, status: "failed", error: code(error) });
+      payload.smoke.push({ check: provider.id, status: "failed", error: code(error), latencyMs: Math.round(performance.now() - started), ...charges });
     }
     save();
   }
   if (payload.smoke.every((check) => check.status === "passed")) {
+    const started = performance.now();
+    const usage: ModelUsage[] = [];
     try {
       await callJson({
-        instructions: 'Return the JSON object {"ok":true}.', input: "Connection check", maxTokens: 256, signal: AbortSignal.timeout(25_000),
+        instructions: 'Return the JSON object {"ok":true}.', input: "Connection check", maxTokens: 256, signal: AbortSignal.timeout(25_000), onUsage: (entry) => usage.push(entry),
       }, (raw) => z.object({ ok: z.literal(true) }).parse(raw), 0);
-      payload.smoke.push({ check: "llm", status: "passed", error: null });
+      payload.smoke.push({ check: "llm", status: "passed", error: null, latencyMs: Math.round(performance.now() - started), usage });
     } catch (error) {
-      payload.smoke.push({ check: "llm", status: "failed", error: code(error) });
+      payload.smoke.push({ check: "llm", status: "failed", error: code(error), latencyMs: Math.round(performance.now() - started), usage });
     }
   }
   if (payload.smoke.some((check) => check.status === "failed")) {
@@ -220,7 +234,7 @@ async function main() {
       inputTokens: mean(runs.map((r) => r.metrics.inputTokens)),
       outputTokens: mean(runs.map((r) => r.metrics.outputTokens)),
       deterministic: Object.fromEntries([
-        "lexicalRelevanceProxy", "classifiedPrimaryShare", "hostDiversity", "knownDateShare", "freshnessWithinWindow", "groundedCitationIntegrity", "evidencedQueryCoverage", "searchRequestFailureRate",
+        "lexicalRelevanceProxy", "classifiedPrimaryShare", "hostDiversity", "inPeriodMissingExcerptShare", "consideredQuoteYield", "knownDateShare", "freshnessWithinWindow", "groundedCitationIntegrity", "evidencedQueryCoverage", "searchRequestFailureRate",
       ].map((key) => [key, mean(runs.map((r) => r.metrics[key as keyof Metrics] as number | null))])),
       judge: Object.fromEntries(ratedMetrics.map((key) =>
         [key, mean(runs.map((r) => r.judge?.[key]))])),

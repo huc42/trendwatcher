@@ -162,6 +162,13 @@ export const ResearchSchema = z.object({
     duplicateUrls: z.number(), // exact URL duplicates removed
     unverifiedDropped: z.number(),
     missingContent: z.number().optional(),
+    evidenceFunnel: z.object({
+      inPeriod: z.number(),
+      missingExcerpt: z.number(),
+      considered: z.number(),
+      irrelevant: z.number(),
+      quoted: z.number(),
+    }).optional(),
   }),
 });
 export type Research = z.infer<typeof ResearchSchema>;

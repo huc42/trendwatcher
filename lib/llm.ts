@@ -93,7 +93,8 @@ async function callOne(model: string, opts: CallOpts): Promise<string> {
   const inputTok = estTokens(opts.instructions) + estTokens(opts.input) + 60;
   // Groq rejects requests whose prompt + max_tokens exceed what is left of the per-minute cap; keep a margin.
   const budget = Math.floor(TPM_CAP() * 0.9) - inputTok;
-  const maxTokens = Math.max(1200, Math.min(opts.maxTokens ?? 4096, budget));
+  const requested = opts.maxTokens ?? 4096;
+  const maxTokens = Math.min(requested, Math.max(1200, budget));
   try {
     return await callOneRaw(model, { ...opts, maxTokens });
   } catch (e) {

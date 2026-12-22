@@ -44,15 +44,12 @@ export function verifyEvidence(raw: unknown, sources: Source[], observations: Ob
     contradictions.push(item);
   }
 
-  const independent = observations.filter((o) => o.independence === "confirmed" &&
-    o.sourceIds.some((id) => {
-      const source = byId.get(id);
-      return source?.publishedAt && source.evidenceQuote;
-    }));
-  const domains = new Set(independent.flatMap((o) => o.sourceIds.flatMap((id) => {
-    const source = byId.get(id);
-    return source?.url && source.publishedAt && source.evidenceQuote ? [new URL(source.url).hostname.replace(/^www\./, "")] : [];
-  })));
+  const independent = observations.flatMap((observation) => {
+    if (observation.independence !== "confirmed" || !observation.primarySourceId) return [];
+    const primary = byId.get(observation.primarySourceId);
+    return primary?.url && primary.publishedAt && primary.evidenceQuote ? [primary] : [];
+  });
+  const domains = new Set(independent.map((source) => new URL(source.url!).hostname.replace(/^(www\.|m\.|amp\.)/, "")));
   const sufficiency = !quotes.length ? "insufficient" : independent.length >= 2 && domains.size >= 2 && !contradictions.length
     ? "corroborated" : "limited";
 

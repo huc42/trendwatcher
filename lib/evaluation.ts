@@ -27,6 +27,7 @@ export function measureRun(
     return source?.url && source.evidenceQuote && exactQuote(source.evidenceQuote, source.excerpt ?? "") &&
       (f.kind !== "reported_fact" || f.statement === source.evidenceQuote);
   }));
+  const funnel = report?.stats.evidenceFunnel;
   return {
     lexicalRelevanceProxy: proportion(unique.filter((h) => {
       const text = `${h.title} ${h.content}`.toLowerCase();
@@ -34,6 +35,8 @@ export function measureRun(
     }).length, unique.length),
     classifiedPrimaryShare: proportion(supported.filter((s) => primaryTypes.has(s.evidenceType)).length, supported.length),
     sourcesWithExcerpt: proportion(unique.filter((hit) => hit.content.trim()).length, unique.length),
+    inPeriodMissingExcerptShare: funnel ? proportion(funnel.missingExcerpt, funnel.inPeriod) : null,
+    consideredQuoteYield: funnel ? proportion(funnel.quoted, funnel.considered) : null,
     uniqueUrls: unique.length,
     uniqueHosts: domains.size,
     hostDiversity: proportion(domains.size, unique.length),

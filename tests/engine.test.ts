@@ -343,6 +343,9 @@ test("Unavailable content produces a weak report with no trends or generated fac
   assert.equal(report.evidence?.sufficiency, "insufficient");
   assert.equal(report.sources.length, 13);
   assert.equal(report.stats.missingContent, 13);
+  assert.deepEqual(report.stats.evidenceFunnel, {
+    inPeriod: 13, missingExcerpt: 13, considered: 0, irrelevant: 0, quoted: 0,
+  });
   assert.deepEqual(report.trends, []);
   assert.equal(modelsUsed.length, 1, "only the planner used the model");
 });
@@ -354,4 +357,13 @@ test("Invented quotes cannot become evidence or feed trend generation", async ()
   assert.deepEqual(report.evidence?.findings, []);
   assert.deepEqual(report.trends, []);
   assert.ok(report.sources.every((s) => !s.evidenceQuote));
+});
+
+
+test("Groq smoke respects an explicit low completion token limit", async () => {
+  globalThis.fetch = async (_url, init) => {
+    assert.equal(JSON.parse(String(init?.body)).max_tokens, 256);
+    return chat({ ok: true });
+  };
+  assert.deepEqual(await callJson({ instructions: "Return JSON", input: "Smoke", maxTokens: 256 }, (raw) => raw, 0), { ok: true });
 });

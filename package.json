@@ -10,7 +10,8 @@
     "check:providers": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/check-providers.ts",
     "test": "tsx --conditions=react-server --test tests/*.test.ts",
     "build:static": "node scripts/build-static.mjs",
-    "benchmark": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/benchmark.ts"
+    "benchmark": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/benchmark.ts",
+    "benchmark:review": "node --import tsx scripts/review-benchmark.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.1.1",

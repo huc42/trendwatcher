@@ -297,7 +297,13 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
       "Источники получены через поисковый API; краткие содержания составлены моделью по фрагментам публикаций.",
       "Trend Score — внутренняя эвристическая оценка приоритетности, а не измерение роста рынка.",
     ],
-    stats: { rawResults: all.length, duplicateUrls: duplicates, unverifiedDropped: outOfPeriod + enriched.irrelevant, missingContent },
+    stats: {
+      rawResults: all.length, duplicateUrls: duplicates, unverifiedDropped: outOfPeriod + enriched.irrelevant, missingContent,
+      evidenceFunnel: {
+        inPeriod: inPeriod.length, missingExcerpt: missingContent, considered: capped.length,
+        irrelevant: enriched.irrelevant, quoted: evidenceSources.length,
+      },
+    },
   };
 
   if (researchBase.trends.length) {
