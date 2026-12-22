@@ -93,7 +93,8 @@ test("Search hits → sources: URLs and dates only from the search API", () => {
   assert.equal(src[0].summary, "some text");
   assert.equal(src[1].publishedAt, null, "missing date stays unknown");
   assert.ok(src.every((s) => s.verification === "verified"));
-  assert.equal(normalizeDate("2026-03"), "2026-03-01");
+  assert.equal(normalizeDate("2026-03"), null, "an incomplete date has no known day");
+  assert.equal(normalizeDate("2026-02-31"), null);
   assert.equal(normalizeDate("garbage"), null);
 });
 

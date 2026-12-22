@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { campaignBrief } from "@/lib/export";
 import { DEMO_ALTERNATIVES } from "@/lib/demo";
 import { store } from "@/lib/store";
-import { apiUrl } from "@/lib/api";
+import { HAS_BACKEND, STATUS_TEXT, apiUrl } from "@/lib/api";
 import { trendSourceIds } from "@/lib/analytics";
 import type { CampaignConcept, Research, Trend } from "@/lib/types";
 
@@ -131,13 +131,15 @@ export function CampaignStudio({ research, trend }: { research: Research; trend:
         }
         return;
       }
+      if (!HAS_BACKEND) throw new Error(STATUS_TEXT.no_backend);
       const res = await fetch(apiUrl("/api/campaign"), {
         method: "POST",
+        signal: AbortSignal.timeout(165_000),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, input: research.input, trend, sources: tSources(), existing: campaigns }),
       });
-      const data = await res.json().catch(() => ({ message: `Сервер вернул ошибку (${res.status}).` }));
-      if (!res.ok) throw new Error(data.message ?? "Ошибка генерации");
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.campaign) throw new Error(data?.message ?? `Некорректный ответ сервера (${res.status}).`);
       if (action === "alternative") {
         updateTrend({ campaigns: [...campaigns, data.campaign] });
         setActive(campaigns.length);
@@ -146,7 +148,7 @@ export function CampaignStudio({ research, trend }: { research: Research; trend:
         setActive(0);
       }
     } catch (e) {
-      setErr(e instanceof TypeError ? "Сервер исследований недоступен. Проверьте соединение и повторите." : (e as Error).message);
+      setErr(e instanceof Error && e.name === "TimeoutError" ? "Сервер не завершил генерацию вовремя." : e instanceof TypeError ? "Сервер исследований недоступен. Проверьте соединение и повторите." : (e as Error).message);
     } finally {
       setBusy(null);
     }

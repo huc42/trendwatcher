@@ -66,34 +66,48 @@ function Dashboard() {
             <SectionTitle id="explorer" eyebrow="Trend Explorer" title="Каталог трендов" />
             <TrendExplorer research={research} />
           </section>
-
-          <section>
-            <SectionTitle eyebrow="Методология" title="Поисковая стратегия и ограничения" />
-            <div className="grid gap-4 md:grid-cols-2">
-              <Card className="p-5">
-                <h3 className="mb-3 text-base font-medium">Поисковые запросы</h3>
-                <ul className="space-y-2.5">
-                  {research.searchQueries.map((q) => (
-                    <li key={q.query} className="text-sm">
-                      <div className="text-xs text-ink-4">{q.angle}</div>
-                      <code className="break-words font-mono text-xs text-ink-2">{q.query}</code>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-4 border-t border-line pt-3 text-xs text-ink-4">
-                  Результатов поиска: {research.stats.rawResults} · дублей URL: {research.stats.duplicateUrls} · отброшено без подтверждённой ссылки: {research.stats.unverifiedDropped}
-                </div>
-              </Card>
-              <Card className="p-5">
-                <h3 className="mb-3 text-base font-medium">Ограничения исследования</h3>
-                <ul className="list-disc space-y-1.5 pl-4 text-sm text-ink-2 marker:text-ink-4">
-                  {research.limitations.map((l) => <li key={l}>{l}</li>)}
-                </ul>
-              </Card>
-            </div>
-          </section>
         </>
       )}
+      {!research.trends.length && research.sources.length > 0 && (
+        <Card className="p-5">
+          <h3 className="mb-3 text-base font-medium">Собранные публикации</h3>
+          <ul className="space-y-2 text-sm text-ink-2">
+            {research.sources.map((s) => (
+              <li key={s.id}>
+                {s.url && /^https?:\/\//i.test(s.url) ? (
+                  <a className="underline" href={s.url} target="_blank" rel="noreferrer">{s.title}</a>
+                ) : s.title}
+                <span className="ml-2 text-ink-4">{s.sourceName} · {s.publishedAt ?? "дата не указана"}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      <section>
+        <SectionTitle eyebrow="Методология" title="Поисковая стратегия и ограничения" />
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card className="p-5">
+            <h3 className="mb-3 text-base font-medium">Поисковые запросы</h3>
+            <ul className="space-y-2.5">
+              {research.searchQueries.map((q) => (
+                <li key={q.query} className="text-sm">
+                  <div className="text-xs text-ink-4">{q.angle}</div>
+                  <code className="break-words font-mono text-xs text-ink-2">{q.query}</code>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 border-t border-line pt-3 text-xs text-ink-4">
+              Результатов поиска: {research.stats.rawResults} · дублей URL: {research.stats.duplicateUrls} · отброшено по критериям отбора: {research.stats.unverifiedDropped}
+            </div>
+          </Card>
+          <Card className="p-5">
+            <h3 className="mb-3 text-base font-medium">Ограничения исследования</h3>
+            <ul className="list-disc space-y-1.5 pl-4 text-sm text-ink-2 marker:text-ink-4">
+              {research.limitations.map((l) => <li key={l}>{l}</li>)}
+            </ul>
+          </Card>
+        </div>
+      </section>
     </div>
   );
 }

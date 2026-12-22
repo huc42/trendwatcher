@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { runResearch } from "@/lib/engine";
-import { EngineError, hasLlmKey, hasSearchKey } from "@/lib/llm";
+import { EngineError, hasLlmKey, hasLlmConfig, hasSearchKey } from "@/lib/llm";
 import { acquireResearch, clientIp, corsHeaders, preflight } from "@/lib/guard";
 import { ResearchInputSchema, type ResearchEvent } from "@/lib/types";
 
@@ -19,14 +19,23 @@ export async function POST(req: Request) {
       { code: "NO_API_KEY", message: "Сервис реального поиска не настроен владельцем приложения (нет ключа поиска или языковой модели). Демо-исследование доступно отдельной кнопкой." },
       { status: 503, headers: cors },
     );
+  if (!hasLlmConfig())
+    return NextResponse.json({ code: "LLM_CONFIG", message: "Проверьте LLM_BASE_URL и укажите доступную модель в LLM_MODEL." }, { status: 503, headers: cors });
   const g = acquireResearch(clientIp(req));
   if (!g.ok)
     return NextResponse.json({ code: g.code, message: g.message }, { status: g.status, headers: { ...cors, ...(g.retryAfterSec ? { "Retry-After": String(g.retryAfterSec) } : {}) } });
 
   const encoder = new TextEncoder();
+  const connection = new AbortController();
+  const deadline = AbortSignal.timeout(270_000);
+  const signal = AbortSignal.any([req.signal, deadline, connection.signal]);
   const stream = new ReadableStream({
+    cancel() {
+      connection.abort();
+    },
     async start(controller) {
       const emit = (e: ResearchEvent) => {
+        if (connection.signal.aborted || req.signal.aborted) return;
         try {
           controller.enqueue(encoder.encode(JSON.stringify(e) + "\n"));
         } catch {
@@ -36,16 +45,19 @@ export async function POST(req: Request) {
       // Keep-alive so proxies don't drop a quiet stream during long model calls.
       const ping = setInterval(() => emit({ type: "ping" }), 15_000);
       try {
-        const research = await runResearch(parsed.data, emit);
+        const research = await runResearch(parsed.data, emit, signal);
         emit({ type: "result", research });
       } catch (e) {
-        const err = e instanceof EngineError ? e : new EngineError("INTERNAL", "Внутренняя ошибка при выполнении исследования.");
-        if (!(e instanceof EngineError)) console.error("research failed:", e instanceof Error ? e.message : "unknown");
+        if (connection.signal.aborted || req.signal.aborted) return;
+        const err = deadline.aborted
+          ? new EngineError("TIMEOUT", "Исследование не завершилось за 4,5 минуты. Сузьте вопрос и повторите запуск.")
+          : e instanceof EngineError ? e : new EngineError("INTERNAL", "Внутренняя ошибка при выполнении исследования.");
+        if (err.code === "INTERNAL") console.error("research failed:", e instanceof Error ? e.name : "unknown");
         emit({ type: "error", code: err.code, message: err.message });
       } finally {
         clearInterval(ping);
         g.release();
-        controller.close();
+        if (!connection.signal.aborted) controller.close();
       }
     },
   });

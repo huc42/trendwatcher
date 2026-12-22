@@ -76,10 +76,9 @@ export function publicLimits() {
 }
 
 /* ---------------- CORS ---------------- */
-const DEFAULT_ORIGINS = ["https://fluxx102.github.io"];
 export function corsHeaders(req: Request): Record<string, string> {
   const origin = req.headers.get("origin");
-  const allowed = (process.env.ALLOWED_ORIGINS?.split(",").map((s) => s.trim()).filter(Boolean) ?? DEFAULT_ORIGINS).concat(DEFAULT_ORIGINS);
+  const allowed = process.env.ALLOWED_ORIGINS?.split(",").map((s) => s.trim()) ?? [];
   const base = { Vary: "Origin" } as Record<string, string>;
   if (origin && (allowed.includes(origin) || /^http:\/\/localhost(:\d+)?$/.test(origin))) {
     base["Access-Control-Allow-Origin"] = origin;

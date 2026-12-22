@@ -8,6 +8,7 @@ export const HAS_BACKEND = !IS_STATIC || API_BASE !== "";
 export const apiUrl = (path: string) => `${API_BASE}${path}`;
 
 export interface ServiceStatus {
+  providerCheck?: "not_checked";
   available: boolean;
   reason: "not_configured" | "budget_exhausted" | "unreachable" | "no_backend" | null;
   provider: string | null;
@@ -19,14 +20,16 @@ export async function fetchStatus(): Promise<ServiceStatus> {
   try {
     const r = await fetch(apiUrl("/api/status"), { cache: "no-store", signal: AbortSignal.timeout(10_000) });
     if (!r.ok) return { available: false, reason: "unreachable", provider: null };
-    return (await r.json()) as ServiceStatus;
+    const status = (await r.json()) as ServiceStatus | null;
+    if (typeof status?.available === "boolean") return status;
+    return { available: false, reason: "unreachable", provider: null };
   } catch {
     return { available: false, reason: "unreachable", provider: null };
   }
 }
 
 export const STATUS_TEXT: Record<NonNullable<ServiceStatus["reason"]>, string> = {
-  not_configured: "Реальный поиск недоступен: владелец не настроил ключи поиска и модели на сервере",
+  not_configured: "Реальный поиск недоступен: владелец не завершил настройку поиска или модели на сервере",
   budget_exhausted: "Дневной лимит исследований публичной версии исчерпан",
   unreachable: "Реальный поиск недоступен: сервер исследований не отвечает",
   no_backend: "Реальный поиск недоступен: эта сборка не подключена к серверу исследований",

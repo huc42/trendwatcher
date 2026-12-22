@@ -1,23 +1,23 @@
 "use client";
 import { researchHref } from "@/lib/routes";
-import { STATUS_TEXT, apiUrl, fetchStatus, type ServiceStatus } from "@/lib/api";
+import { HAS_BACKEND, STATUS_TEXT, apiUrl, fetchStatus, type ServiceStatus } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleDashed, FlaskConical, Loader2, Play, Sparkles, X } from "lucide-react";
 import { Button, Card, Field, Segmented, inputCls } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { buildDemoResearch, DEMO_INPUT } from "@/lib/demo";
+import { buildDemoResearch } from "@/lib/demo";
 import { store } from "@/lib/store";
 import { PERIODS, ResearchInputSchema, type ResearchEvent, type StageId } from "@/lib/types";
 
-const PRESETS: { name: string; market: string; brand: string; questions: string[] }[] = [
-  { name: "Pet Care", market: "Корма для домашних животных (собаки)", brand: "Pedigree", questions: [DEMO_INPUT.question, "Как меняются ожидания владельцев к составу и пользе кормов для собак?"] },
-  { name: "Beauty & Cosmetics", market: "Уходовая косметика для лица", brand: "", questions: ["Какие изменения в ритуалах ухода за кожей бренд может использовать в продукте и коммуникации?", "Как потребители реагируют на «клинические» claims в масс-маркете?"] },
-  { name: "Food & Beverage", market: "Функциональные напитки", brand: "", questions: ["Какие сдвиги в потреблении функциональных напитков открывают новые продуктовые ниши?", "Как меняется отношение к сахару и подсластителям у молодой аудитории?"] },
-  { name: "Fashion", market: "Повседневная одежда и спортивный стиль", brand: "", questions: ["Как ресейл и вторичный рынок меняют покупательское поведение в одежде?", "Какие культурные тренды влияют на выбор спортивной одежды?"] },
-  { name: "Consumer Electronics", market: "Носимые устройства и умные часы", brand: "", questions: ["Какие сценарии использования носимых устройств растут быстрее всего?", "Как потребители воспринимают AI-функции в гаджетах?"] },
-  { name: "FinTech", market: "Мобильный банкинг и цифровые финансы", brand: "", questions: ["Как меняется отношение молодёжи к накоплениям и инвестициям?", "Какие ожидания к финансовым приложениям формируются у пользователей?"] },
-  { name: "E-commerce", market: "Онлайн-ритейл и маркетплейсы", brand: "", questions: ["Как social commerce меняет путь покупателя?", "Какие ожидания к доставке и возвратам становятся нормой?"] },
+const PRESETS: { name: string; market: string; questions: string[] }[] = [
+  { name: "Pet Care", market: "Корма для домашних животных (собаки)", questions: ["Какие изменения в выборе кормов открывают новые возможности для бренда?", "Как меняются ожидания владельцев к составу и пользе кормов для собак?"] },
+  { name: "Beauty & Cosmetics", market: "Уходовая косметика для лица", questions: ["Какие изменения в ритуалах ухода за кожей бренд может использовать в продукте и коммуникации?", "Как потребители реагируют на «клинические» claims в масс-маркете?"] },
+  { name: "Food & Beverage", market: "Функциональные напитки", questions: ["Какие сдвиги в потреблении функциональных напитков открывают новые продуктовые ниши?", "Как меняется отношение к сахару и подсластителям у молодой аудитории?"] },
+  { name: "Fashion", market: "Повседневная одежда и спортивный стиль", questions: ["Как ресейл и вторичный рынок меняют покупательское поведение в одежде?", "Какие культурные тренды влияют на выбор спортивной одежды?"] },
+  { name: "Consumer Electronics", market: "Носимые устройства и умные часы", questions: ["Какие сценарии использования носимых устройств растут быстрее всего?", "Как потребители воспринимают AI-функции в гаджетах?"] },
+  { name: "FinTech", market: "Мобильный банкинг и цифровые финансы", questions: ["Как меняется отношение молодёжи к накоплениям и инвестициям?", "Какие ожидания к финансовым приложениям формируются у пользователей?"] },
+  { name: "E-commerce", market: "Онлайн-ритейл и маркетплейсы", questions: ["Как social commerce меняет путь покупателя?", "Какие ожидания к доставке и возвратам становятся нормой?"] },
 ];
 
 const STAGES: { id: StageId; label: string; hint: string }[] = [
@@ -34,7 +34,7 @@ const initialStages = (): StageState => ({ plan: { status: "idle" }, search: { s
 
 export default function ResearchStudio() {
   const router = useRouter();
-  const [form, setForm] = useState({ market: "", brand: "", brandDescription: "", geography: "США", periodDays: 180 as (typeof PERIODS)[number], question: "", audience: "" });
+  const [form, setForm] = useState({ market: "", brand: "", brandDescription: "", geography: "", periodDays: 180 as (typeof PERIODS)[number], question: "", audience: "" });
   const [preset, setPreset] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
@@ -49,11 +49,14 @@ export default function ResearchStudio() {
   }, []);
 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
-  const questions = PRESETS.find((p) => p.name === preset)?.questions ?? PRESETS[0].questions;
+  const questions = PRESETS.find((p) => p.name === preset)?.questions ?? [
+    "Какие изменения потребительского поведения открывают возможности для бренда?",
+    "Какие продуктовые инновации набирают популярность в этой категории?",
+  ];
 
   function applyPreset(p: (typeof PRESETS)[number]) {
     setPreset(p.name);
-    setForm((f) => ({ ...f, market: p.market, brand: p.brand || f.brand, question: "" }));
+    setForm((f) => ({ ...f, market: p.market, question: "" }));
   }
 
   function runDemo() {
@@ -71,27 +74,30 @@ export default function ResearchStudio() {
     }
     setErrors([]);
     if (running) return; // no double submit
-    if (status && !status.available && status.reason) {
-      setFailure({ code: status.reason.toUpperCase(), message: STATUS_TEXT[status.reason] + ". Демо-исследование доступно отдельной кнопкой." });
-      refreshStatus();
+    if (!HAS_BACKEND) {
+      setFailure({ code: "NO_BACKEND", message: STATUS_TEXT.no_backend });
       return;
     }
     setRunning(true);
     setStages(initialStages());
     const ac = new AbortController();
     abortRef.current = ac;
+    const deadline = AbortSignal.timeout(285_000);
     try {
-      const res = await fetch(apiUrl("/api/research"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed.data), signal: ac.signal });
+      const res = await fetch(apiUrl("/api/research"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed.data), signal: AbortSignal.any([ac.signal, deadline]) });
       if (!res.ok || !res.body) {
         const e = await res.json().catch(() => ({ code: "HTTP", message: `Сервер исследований вернул ошибку (${res.status}).` }));
         setFailure(e);
         refreshStatus();
         return;
       }
+      if (!res.headers.get("content-type")?.startsWith("application/x-ndjson")) {
+        setFailure({ code: "STREAM", message: "Сервер исследований вернул ответ в неизвестном формате." });
+        return;
+      }
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
-      let finished = false;
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -104,26 +110,32 @@ export default function ResearchStudio() {
           if (ev.type === "ping") continue;
           if (ev.type === "stage") setStages((s) => ({ ...s, [ev.stage]: { status: ev.status, detail: ev.detail } }));
           else if (ev.type === "error") {
-            finished = true;
             setStages((s) => {
               const n = { ...s };
               (Object.keys(n) as StageId[]).forEach((k) => n[k].status === "running" && (n[k] = { ...n[k], status: "error" }));
               return n;
             });
             setFailure({ code: ev.code, message: ev.message });
+            refreshStatus();
+            return;
           } else if (ev.type === "result") {
-            finished = true;
             setStages((st) => ({ ...st, report: { status: "done", detail: "Отчёт сохранён в истории" } }));
             store.save(ev.research);
             router.push(researchHref(ev.research.id));
+            refreshStatus();
+            return;
           }
         }
       }
-      if (!finished) setFailure({ code: "STREAM", message: "Соединение прервано до завершения исследования." });
+      setFailure({ code: "STREAM", message: "Соединение прервано до завершения исследования." });
     } catch (e) {
-      if ((e as Error).name === "AbortError") setFailure({ code: "CANCELLED", message: "Исследование отменено. Параметры формы сохранены — можно запустить снова." });
+      if (deadline.aborted) setFailure({ code: "TIMEOUT", message: "Сервер не завершил исследование вовремя. Сузьте вопрос и повторите запуск." });
+      else if (ac.signal.aborted) setFailure({ code: "CANCELLED", message: "Исследование отменено. Параметры формы сохранены — можно запустить снова." });
+      else if (e instanceof SyntaxError) setFailure({ code: "STREAM", message: "Получен некорректный ответ сервера исследований." });
       else setFailure({ code: "NETWORK", message: "Соединение с сервером исследований прервано. Параметры формы сохранены — повторите запуск." });
     } finally {
+      ac.abort();
+      abortRef.current = null;
       setRunning(false);
     }
   }
@@ -144,7 +156,7 @@ export default function ResearchStudio() {
             {status === null
               ? "Проверка сервиса исследований…"
               : status.available
-                ? `Реальный поиск доступен · ${status.provider}${status.limits ? ` · лимит ${status.limits.researchPerHour}/час` : ""}`
+                ? `Провайдеры настроены · ${status.provider}${status.limits ? ` · лимит ${status.limits.researchPerHour}/час` : ""}`
                 : STATUS_TEXT[status.reason ?? "unreachable"]}
           </span>
         </div>
@@ -165,10 +177,10 @@ export default function ResearchStudio() {
 
           <div className="grid gap-5 sm:grid-cols-2">
             <Field label="Рынок или продуктовая категория">
-              <input className={inputCls} value={form.market} onChange={(e) => set("market", e.target.value)} placeholder="Напр.: корма для собак" />
+              <input className={inputCls} value={form.market} onChange={(e) => set("market", e.target.value)} placeholder="Напр.: городской велотранспорт" />
             </Field>
             <Field label="Бренд">
-              <input className={inputCls} value={form.brand} onChange={(e) => set("brand", e.target.value)} placeholder="Напр.: Pedigree" />
+              <input className={inputCls} value={form.brand} onChange={(e) => set("brand", e.target.value)} placeholder="Название исследуемого бренда" />
             </Field>
             <div className="sm:col-span-2">
               <Field label="Описание бренда или позиционирование" optional>
@@ -176,7 +188,7 @@ export default function ResearchStudio() {
               </Field>
             </div>
             <Field label="География исследования">
-              <input className={inputCls} value={form.geography} onChange={(e) => set("geography", e.target.value)} placeholder="США, Россия, Европа…" />
+              <input className={inputCls} value={form.geography} onChange={(e) => set("geography", e.target.value)} placeholder="Страна, регион или город" />
             </Field>
             <Field label="Период" group>
               <Segmented
@@ -200,7 +212,7 @@ export default function ResearchStudio() {
             </div>
             <div className="sm:col-span-2">
               <Field label="Целевая аудитория бренда" optional>
-                <input className={inputCls} value={form.audience} onChange={(e) => set("audience", e.target.value)} placeholder="Напр.: семьи с собаками, покупающие в масс-ритейле" />
+                <input className={inputCls} value={form.audience} onChange={(e) => set("audience", e.target.value)} placeholder="Напр.: жители крупных городов с ежедневными поездками" />
               </Field>
             </div>
           </div>
@@ -233,7 +245,7 @@ export default function ResearchStudio() {
               <div className="flex items-start gap-3">
                 <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose" />
                 <div>
-                  <div className="font-medium text-ink">{["NO_API_KEY", "NOT_CONFIGURED", "UNREACHABLE", "NO_BACKEND"].includes(failure.code) ? "Реальный поиск недоступен" : failure.code === "NO_RESULTS" ? "Ничего не найдено" : ["RATE_LIMIT", "BUDGET", "BUSY", "QUOTA", "BUDGET_EXHAUSTED"].includes(failure.code) ? "Достигнут лимит" : failure.code === "CANCELLED" ? "Исследование отменено" : "Исследование не завершено"}</div>
+                  <div className="font-medium text-ink">{["NO_API_KEY", "LLM_CONFIG", "NOT_CONFIGURED", "UNREACHABLE", "NO_BACKEND"].includes(failure.code) ? "Реальный поиск недоступен" : failure.code === "NO_RESULTS" ? "Ничего не найдено" : ["RATE_LIMIT", "BUDGET", "BUSY", "QUOTA", "BUDGET_EXHAUSTED"].includes(failure.code) ? "Достигнут лимит" : failure.code === "CANCELLED" ? "Исследование отменено" : "Исследование не завершено"}</div>
                   <p className="mt-1 text-sm text-ink-3">{failure.message}</p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button size="sm" onClick={runDemo}><FlaskConical className="h-3.5 w-3.5" /> Открыть демо (синтетические данные)</Button>

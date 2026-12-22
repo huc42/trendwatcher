@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "start": "next start -p 3000",
-    "lint": "next lint",
+    "start": "node --env-file-if-exists=.env.local scripts/start.mjs",
+    "typecheck": "tsc --noEmit",
+    "check:providers": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/check-providers.ts",
     "test": "tsx --conditions=react-server --test tests/*.test.ts",
     "build:static": "node scripts/build-static.mjs"
   },

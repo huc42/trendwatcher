@@ -4,20 +4,26 @@
  */
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { POST as postCampaign } from "../app/api/campaign/route";
+import { POST as postResearch } from "../app/api/research/route";
+import { GET as getStatus } from "../app/api/status/route";
+import { callJson } from "../lib/llm";
 import { runResearch } from "../lib/engine";
 import { researchKpis, trendEvidence } from "../lib/analytics";
 import { acquireResearch, corsHeaders } from "../lib/guard";
 import { ResearchSchema, type ResearchEvent, type ResearchInput } from "../lib/types";
 
 const input: ResearchInput = {
-  market: "Dog food", brand: "Pedigree", brandDescription: "", geography: "USA", periodDays: 180,
-  question: "Какие изменения потребительского поведения бренд может использовать?", audience: "",
+  market: "Urban mobility", brand: "Aoba Cycles", brandDescription: "", geography: "Japan", periodDays: 90,
+  question: "Как меняется спрос на компактные электровелосипеды?", audience: "",
 };
 
-type Mode = "ok" | "empty" | "searchFail" | "auth" | "quotaThenFallback" | "noTrends";
+type Mode = "ok" | "empty" | "searchFail" | "auth" | "quotaThenFallback" | "noTrends" | "badSearch" | "badAnalysis";
 let mode: Mode = "ok";
 let searchCalls = 0;
 const modelsUsed: string[] = [];
+const prompts: string[] = [];
+const searchWindows: { start_date: string; end_date: string; include_published_date: boolean }[] = [];
 const recent = new Date(Date.now() - 20 * 864e5).toISOString().slice(0, 10);
 const old = "2019-01-01";
 
@@ -30,14 +36,16 @@ function installFetch() {
     const body = JSON.parse(init.body);
     if (url.includes("tavily")) {
       searchCalls++;
+      searchWindows.push(body);
+      if (mode === "badSearch") return json({ results: null });
       if (mode === "auth") return json({ detail: { error: "Unauthorized" } }, 401);
       if (mode === "searchFail") return json({ error: "boom" }, 500);
       if (mode === "empty") return json({ results: [] });
       const i = searchCalls;
       return json({
         results: [
-          { title: "Survey: dogs are family", url: "https://research.org/survey?utm_source=feed", content: "Family Pet Survey 2026 finds…", published_date: recent, score: 0.9 },
-          { title: `Outlet ${i} covers the family pet survey`, url: `https://outlet${i}.com/news`, content: "According to Family Pet Survey 2026…", published_date: recent, score: 0.8 },
+          { title: "Survey: bikes replace car trips", url: "https://research.org/survey?utm_source=feed", content: "Mobility Survey 2026 finds…", published_date: recent, score: 0.9 },
+          { title: `Outlet ${i} covers the mobility survey`, url: `https://outlet${i}.com/news`, content: "According to Mobility Survey 2026…", published_date: recent, score: 0.8 },
           { title: `Brand ${i} launches fresh line`, url: `https://brand${i}.com/press`, content: "Launch…", published_date: null, score: 0.7 },
           { title: "Ancient article", url: `https://old${i}.com/x`, content: "old", published_date: old, score: 0.5 },
         ],
@@ -49,6 +57,7 @@ function installFetch() {
     if (mode === "quotaThenFallback" && body.model === "model-a") return json({ error: { message: "Rate limit reached: tokens per day (TPD)" } }, 429);
     const sys: string = body.messages[0].content;
     const user: string = body.messages[1].content;
+    prompts.push(user);
     if (user.includes("Сформируй ровно 6")) return chat({ queries: Array.from({ length: 6 }, (_, k) => ({ angle: `A${k}`, query: `q${k}` })) });
     if (sys.includes("Работаешь только с переданными фрагментами")) {
       const ids = [...user.matchAll(/^\[(S\d+_\d+)\] (.*)$/gm)].map((m) => ({ id: m[1], title: m[2] }));
@@ -56,11 +65,12 @@ function installFetch() {
         items: ids.map(({ id, title }) => ({
           id, relevant: true, sourceName: "Src", summary: `Summary of ${title}`, signal: "signal",
           evidenceType: /survey/i.test(title) && !/Outlet/.test(title) ? "primary_research" : /launch/i.test(title) ? "company_announcement" : "news",
-          originHint: /survey/i.test(title) ? "Family Pet Survey 2026" : `Launch ${id}`, geography: "США",
+          originHint: /survey/i.test(title) ? "Mobility Survey 2026" : `Launch ${id}`, geography: "Япония",
         })),
       });
     }
     if (user.includes("Сгруппируй публикации")) {
+      if (mode === "badAnalysis") return chat({ title: "Incomplete response" });
       const lines = user.split("\n").filter((l) => l.startsWith("[S"));
       const id = (l: string) => l.match(/\[(S\d+_\d+)\]/)![1];
       const study = lines.filter((l) => /survey/i.test(l)).map(id);
@@ -88,6 +98,13 @@ beforeEach(() => {
   process.env.LLM_API_KEY = "test-llm";
   process.env.TAVILY_API_KEY = "test-search";
   process.env.LLM_MODEL = "model-a,model-b";
+  delete process.env.LLM_BASE_URL;
+  process.env.ALLOWED_ORIGINS = "https://huc42.github.io";
+  delete process.env.RESEARCH_PER_IP_PER_HOUR;
+  delete process.env.MAX_CONCURRENT_RESEARCH;
+  mode = "ok";
+  prompts.length = 0;
+  searchWindows.length = 0;
   searchCalls = 0;
   modelsUsed.length = 0;
   installFetch();
@@ -124,6 +141,17 @@ test("Two different requests produce independent research ids and inputs", async
   const b = await runResearch({ ...input, brand: "CeraVe", market: "Skincare" }, () => {});
   assert.notEqual(a.id, b.id);
   assert.equal(b.input.brand, "CeraVe");
+  const plan = prompts[0];
+  for (const field of [input.brand, input.market, input.geography, input.question]) assert.ok(plan.includes(field));
+  assert.ok(!plan.includes("Pedigree"));
+  const start = new Date(Date.now() - input.periodDays * 864e5).toISOString().slice(0, 10);
+  const end = new Date().toISOString().slice(0, 10);
+  assert.equal(searchWindows.length, 12);
+  for (const window of searchWindows) {
+    assert.equal(window.start_date, start);
+    assert.equal(window.end_date, end);
+    assert.equal(window.include_published_date, true);
+  }
 });
 
 test("Not enough evidence → honest empty result (no trends), not an error and not demo data", async () => {
@@ -176,8 +204,133 @@ test("Guard: per-IP hourly limit, concurrency and CORS allow-list", () => {
   const e = acquireResearch("3.3.3.3");
   assert.ok(d.ok && !e.ok && e.code === "BUSY");
   if (d.ok) d.release();
-  const ok = corsHeaders(new Request("https://x", { headers: { origin: "https://fluxx102.github.io" } }));
+  const ok = corsHeaders(new Request("https://x", { headers: { origin: "https://huc42.github.io" } }));
   const bad = corsHeaders(new Request("https://x", { headers: { origin: "https://evil.example" } }));
-  assert.equal(ok["Access-Control-Allow-Origin"], "https://fluxx102.github.io");
+  assert.equal(ok["Access-Control-Allow-Origin"], "https://huc42.github.io");
   assert.equal(bad["Access-Control-Allow-Origin"], undefined);
+});
+
+test("Malformed Tavily response is distinct from an empty search", async () => {
+  mode = "badSearch";
+  await assert.rejects(runResearch(input, () => {}), { code: "BAD_SEARCH_RESPONSE" });
+});
+
+test("An incomplete model response cannot pass as an evidence report", async () => {
+  mode = "badAnalysis";
+  await assert.rejects(runResearch(input, () => {}), { code: "BAD_JSON" });
+});
+
+test("OpenAI Chat Completions uses the configured model and endpoint", async () => {
+  process.env.LLM_MODEL = "gpt-4o-mini";
+  process.env.LLM_BASE_URL = "https://api.openai.com/v1/";
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    calls++;
+    const body = JSON.parse(String(init?.body));
+    assert.equal(url, "https://api.openai.com/v1/chat/completions");
+    assert.equal(body.model, "gpt-4o-mini");
+    assert.equal(body.max_completion_tokens, 2048);
+    assert.equal(body.max_tokens, undefined);
+    assert.equal(body.response_format.type, "json_object");
+    return chat({ ok: true });
+  };
+  assert.deepEqual(await callJson({ instructions: "Return JSON", input: "Check", maxTokens: 2048 }, (data) => data), { ok: true });
+  assert.equal(calls, 1);
+});
+
+test("An unavailable model is skipped in favor of a configured fallback", async () => {
+  const attempted: string[] = [];
+  globalThis.fetch = async (_url, init) => {
+    const { model } = JSON.parse(String(init?.body));
+    attempted.push(model);
+    if (attempted.length === 1) return json({ error: { code: "model_decommissioned" } }, 400);
+    return chat({ model });
+  };
+  const result = await callJson({ instructions: "Return JSON", input: "Check" }, (data) => data);
+  assert.equal(attempted.length, 2);
+  assert.notEqual(attempted[0], attempted[1]);
+  assert.deepEqual(result, { model: attempted[1] });
+});
+
+test("A provider HTTP error cannot leak text echoed by the provider", async () => {
+  globalThis.fetch = async () => json({ error: { message: "provider echoed test-llm" } }, 400);
+  await assert.rejects(callJson({ instructions: "Return JSON", input: "Check" }, (data) => data), (e: Error & { code?: string }) => {
+    assert.equal(e.code, "API_ERROR");
+    assert.ok(!e.message.includes("test-llm"));
+    return true;
+  });
+});
+
+test("LLM timeout applies while reading the response body", async () => {
+  const keepAlive = setInterval(() => {}, 1_000);
+  let calls = 0;
+  globalThis.fetch = async (_url, init) => {
+    calls++;
+    return {
+      ok: true,
+      json: () => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      }),
+    } as Response;
+  };
+  try {
+    await assert.rejects(callJson({ instructions: "", input: "", timeoutMs: 10 }, (data) => data), { code: "TIMEOUT" });
+    assert.equal(calls, 2);
+  } finally {
+    clearInterval(keepAlive);
+  }
+});
+
+const researchRequest = () => new Request("http://localhost/api/research", { method: "POST", body: JSON.stringify(input) });
+
+test("Status checks configuration without spending provider quota, and missing keys return HTTP 503", async () => {
+  const checked = await getStatus(new Request("http://localhost/api/status")).json();
+  assert.equal(checked.available, true);
+  assert.equal(checked.providerCheck, "not_checked");
+  assert.equal(modelsUsed.length, 0);
+  assert.equal(searchCalls, 0);
+
+  delete process.env.TAVILY_API_KEY;
+  const response = await postResearch(researchRequest());
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).code, "NO_API_KEY");
+});
+
+test("Research route streams a terminal result for a non-demo request", async () => {
+  const response = await postResearch(researchRequest());
+  assert.equal(response.headers.get("content-type"), "application/x-ndjson; charset=utf-8");
+  const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
+  const result = events.at(-1);
+  assert.equal(result.type, "result");
+  assert.equal(result.research.mode, "live");
+  assert.deepEqual(result.research.input, input);
+});
+
+test("Canceling the response releases the research concurrency slot", async () => {
+  process.env.MAX_CONCURRENT_RESEARCH = "1";
+  let requestStarted!: () => void;
+  const started = new Promise<void>((resolve) => { requestStarted = resolve; });
+  globalThis.fetch = async (_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+    requestStarted();
+  });
+  const response = await postResearch(researchRequest());
+  await started;
+  await response.body?.cancel();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const slot = acquireResearch("cancellation-test");
+  assert.ok(slot.ok);
+  if (slot.ok) slot.release();
+});
+
+test("Campaign generation requires evidence before calling the model", async () => {
+  const research = await runResearch(input, () => {});
+  const before = modelsUsed.length;
+  const response = await postCampaign(new Request("http://localhost/api/campaign", {
+    method: "POST",
+    body: JSON.stringify({ action: "regenerate", input, trend: research.trends[0], sources: [] }),
+  }));
+  assert.equal(response.status, 422);
+  assert.equal((await response.json()).code, "INSUFFICIENT_EVIDENCE");
+  assert.equal(modelsUsed.length, before);
 });

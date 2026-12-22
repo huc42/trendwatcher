@@ -1,5 +1,5 @@
 /**
- * STATIC_EXPORT=1 builds a static demo (GitHub Pages): no API routes, demo mode only.
+ * STATIC_EXPORT=1 builds a static frontend (GitHub Pages): API routes are hosted separately.
  * BASE_PATH sets the sub-path, e.g. "/trendwatcher" for https://<user>.github.io/trendwatcher/.
  */
 const isStatic = process.env.STATIC_EXPORT === "1";

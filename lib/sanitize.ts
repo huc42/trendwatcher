@@ -1,6 +1,6 @@
 /**
  * Validation layer between raw LLM output and the app's data model.
- * Guarantees: no invented URLs (only URLs present in real search citations survive),
+ * Guarantees: no invented URLs (only URLs present in actual search results are accepted),
  * all cross-references (trend → observation → source) point at existing ids, scores clamped 0–100.
  */
 import { z } from "zod";
@@ -30,11 +30,11 @@ const num = z.preprocess((v) => {
 
 export function normalizeDate(d: string | null): string | null {
   if (!d) return null;
-  const iso = d.match(/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/);
-  if (iso) {
-    const y = Number(iso[1]);
-    if (y < 1990 || y > 2100) return null;
-    return [iso[1], iso[2] ?? "01", iso[3] ?? "01"].join("-");
+  const iso = d.match(/^(\d{4}-\d{2}-\d{2})(?:T|\s|$)/)?.[1];
+  if (/^\d{4}/.test(d)) {
+    if (!iso || Number(iso.slice(0, 4)) < 1990 || Number(iso.slice(0, 4)) > 2100) return null;
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) || !date.toISOString().startsWith(iso) ? null : iso;
   }
   const t = Date.parse(d); // e.g. RFC 2822 "Mon, 10 Nov 2025 12:00:00 GMT" from news search
   if (Number.isNaN(t)) return null;
@@ -148,7 +148,7 @@ const RawAnalysis = z.object({
       independence: z.preprocess((v) => (v === "confirmed" ? "confirmed" : "unconfirmed"), z.enum(["confirmed", "unconfirmed"])),
       note: str(),
     }),
-  ).catch([]),
+  ),
   trends: z.array(
     z.object({
       name: str(),
@@ -172,7 +172,7 @@ const RawAnalysis = z.object({
         advertising: RawScore,
       })),
     }),
-  ).catch([]),
+  ),
 });
 
 export function sanitizeAnalysis(raw: unknown, sources: Source[]) {
