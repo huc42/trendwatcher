@@ -1,14 +1,14 @@
 "use client";
 import { researchHref } from "@/lib/routes";
 import { HAS_BACKEND, STATUS_TEXT, apiUrl, fetchStatus, type ServiceStatus } from "@/lib/api";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleDashed, FlaskConical, Loader2, Play, Sparkles, X } from "lucide-react";
-import { Button, Card, Field, Segmented, inputCls } from "@/components/ui";
+import { Button, Card, Field, PageSkeleton, Segmented, inputCls } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { buildDemoResearch } from "@/lib/demo";
 import { store } from "@/lib/store";
-import { PERIODS, ResearchInputSchema, type ResearchEvent, type StageId } from "@/lib/types";
+import { PERIODS, ResearchInputSchema, ResearchSchema, type ResearchEvent, type StageId } from "@/lib/types";
 
 const PRESETS: { name: string; market: string; questions: string[] }[] = [
   { name: "Pet Care", market: "Корма для домашних животных (собаки)", questions: ["Какие изменения в выборе кормов открывают новые возможности для бренда?", "Как меняются ожидания владельцев к составу и пользе кормов для собак?"] },
@@ -21,8 +21,8 @@ const PRESETS: { name: string; market: string; questions: string[] }[] = [
 ];
 
 const STAGES: { id: StageId; label: string; hint: string }[] = [
-  { id: "plan", label: "Поисковая стратегия", hint: "6 ракурсов: поведение, инновации, коммуникации, исследования, конкуренты, культура" },
-  { id: "search", label: "Сбор публикаций", hint: "Веб-поиск; принимаются только URL из фактических результатов" },
+  { id: "plan", label: "Поисковая стратегия", hint: "До шести запросов с учётом задачи, рынка и географии" },
+  { id: "search", label: "Сбор публикаций", hint: "Ссылки только из результатов веб-поиска" },
   { id: "extract", label: "Извлечение и классификация", hint: "Фрагменты и дословные цитаты доступных публикаций" },
   { id: "cluster", label: "Кластеризация и перепечатки", hint: "Публикации → независимые наблюдения → тренды" },
   { id: "score", label: "Проверка доказательств и скоринг", hint: "5 компонентов, итог рассчитывается программно" },
@@ -34,8 +34,15 @@ type StageState = Record<StageId, { status: "idle" | "running" | "done" | "error
 const initialStages = (): StageState => ({ plan: { status: "idle" }, search: { status: "idle" }, extract: { status: "idle" }, cluster: { status: "idle" }, score: { status: "idle" }, creative: { status: "idle" }, report: { status: "idle" } });
 
 export default function ResearchStudio() {
+  return <Suspense fallback={<PageSkeleton />}><StudioForm /></Suspense>;
+}
+
+const blankInput = { market: "", brand: "", brandDescription: "", geography: "", periodDays: 180 as (typeof PERIODS)[number], question: "", audience: "" };
+
+function StudioForm() {
+  const from = useSearchParams().get("from");
   const router = useRouter();
-  const [form, setForm] = useState({ market: "", brand: "", brandDescription: "", geography: "", periodDays: 180 as (typeof PERIODS)[number], question: "", audience: "" });
+  const [form, setForm] = useState(blankInput);
   const [preset, setPreset] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
@@ -44,6 +51,20 @@ export default function ResearchStudio() {
   const [status, setStatus] = useState<ServiceStatus | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const [revision, setRevision] = useState<"ready" | "missing" | null>(null);
+  useEffect(() => {
+    const previous = from ? store.get(from) : null;
+    setForm(previous?.input ?? blankInput);
+    setPreset(null);
+    setRevision(!from ? null : previous ? "ready" : "missing");
+  }, [from]);
+
+  const activity = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if ((running || failure) && window.matchMedia("(max-width: 1023px)").matches)
+      activity.current?.scrollIntoView({ block: "nearest" });
+  }, [running, failure]);
+
   const refreshStatus = () => fetchStatus().then(setStatus);
   useEffect(() => {
     refreshStatus();
@@ -51,13 +72,13 @@ export default function ResearchStudio() {
 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
   const questions = PRESETS.find((p) => p.name === preset)?.questions ?? [
-    "Какие изменения потребительского поведения открывают возможности для бренда?",
+    "Какие проблемы пользователей подтверждают независимые исследования?",
     "Какие продуктовые инновации набирают популярность в этой категории?",
   ];
 
   function applyPreset(p: (typeof PRESETS)[number]) {
     setPreset(p.name);
-    setForm((f) => ({ ...f, market: p.market, question: "" }));
+    setForm((f) => ({ ...f, market: p.market }));
   }
 
   function runDemo() {
@@ -120,9 +141,14 @@ export default function ResearchStudio() {
             refreshStatus();
             return;
           } else if (ev.type === "result") {
-            setStages((st) => ({ ...st, report: { status: "done", detail: "Отчёт сохранён в истории" } }));
-            store.save(ev.research);
-            router.push(researchHref(ev.research.id));
+            const report = ResearchSchema.safeParse(ev.research);
+            if (!report.success || report.data.mode !== "live") {
+              setFailure({ code: "STREAM", message: "Сервер не вернул корректный отчёт по реальным источникам." });
+              return;
+            }
+            const saved = store.save(report.data);
+            setStages((st) => ({ ...st, report: { status: "done", detail: saved ? "Отчёт сохранён в истории" : "Отчёт доступен до обновления страницы" } }));
+            router.push(researchHref(report.data.id));
             refreshStatus();
             return;
           }
@@ -148,8 +174,8 @@ export default function ResearchStudio() {
       <header className="mb-8 flex animate-fade-up flex-wrap items-end justify-between gap-4">
         <div>
           <div className="mb-2 eyebrow text-accent">Research Studio</div>
-          <h1 className="font-serif text-3xl font-semibold ">Новое исследование рынка</h1>
-          <p className="mt-2 max-w-2xl text-base text-ink-3 sm:text-md">Опишите рынок, бренд и вопрос — Trendwatcher соберёт публикации, отделит независимые наблюдения от перепечаток и превратит тренды в продуктовые гипотезы и кампании.</p>
+          <h1 className="font-serif text-3xl font-semibold ">Новое исследование</h1>
+          <p className="mt-2 max-w-2xl text-base text-ink-3 sm:text-md">Задайте вопрос своими словами. Чтобы сузить поиск, укажите рынок, географию и период. Бренд можно пропустить.</p>
         </div>
         <div role="status" className={cn("flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-xs", status?.available ? "border-accent/30 bg-accent-soft text-accent-ink" : status ? "border-amber/30 bg-amber-soft text-amber" : "border-line-2 bg-surface text-ink-3")}>
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", status === null ? "bg-ink-4" : status.available ? "bg-accent" : "bg-amber")} />
@@ -165,58 +191,55 @@ export default function ResearchStudio() {
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px] [&>*]:min-w-0">
         <Card className="p-5 sm:p-6">
-          <div className="mb-6">
-            <div className="mb-2 text-sm font-medium text-ink-2">Пресеты категорий</div>
-            <div className="no-scrollbar -mx-6 flex gap-2 overflow-x-auto px-6 sm:mx-0 sm:flex-wrap sm:px-0">
-              {PRESETS.map((p) => (
-                <button key={p.name} type="button" aria-pressed={preset === p.name} onClick={() => applyPreset(p)} className={cn("pressable rounded-full border px-3 py-1 text-sm", preset === p.name ? "border-ink bg-ink text-white" : "border-line-2 bg-surface text-ink-2 hover:border-ink-4")}>
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Field label="Рынок или продуктовая категория">
-              <input className={inputCls} value={form.market} onChange={(e) => set("market", e.target.value)} placeholder="Напр.: городской велотранспорт" />
+          <fieldset disabled={running} className="min-w-0 space-y-5">
+            {revision && (
+              <p role="status" className="rounded-lg bg-paper p-3 text-sm text-ink-2">
+                {revision === "ready" ? "Параметры взяты из истории. При запуске вы получите новый отчёт, исходный сохранится." : "Исходное исследование недоступно в этом браузере."}
+              </p>
+            )}
+            <Field label="Исследовательский вопрос">
+              <textarea required maxLength={1000} className={cn(inputCls, "min-h-[110px] resize-y text-md")} value={form.question} onChange={(e) => set("question", e.target.value)} placeholder="Какие этапы найма уже автоматизируют AI-агенты в Европе? Где измерили эффект?" />
             </Field>
-            <Field label="Бренд" optional>
-              <input className={inputCls} value={form.brand} onChange={(e) => set("brand", e.target.value)} placeholder="Название исследуемого бренда" />
-            </Field>
-            <div className="sm:col-span-2">
-              <Field label="Описание бренда или позиционирование" optional>
-                <textarea className={cn(inputCls, "min-h-[64px] resize-y")} value={form.brandDescription} onChange={(e) => set("brandDescription", e.target.value)} placeholder="Массовый бренд, доступная цена, фокус на…" />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Рынок или индустрия" optional>
+                <input maxLength={200} className={inputCls} value={form.market} onChange={(e) => { setPreset(null); set("market", e.target.value); }} placeholder="HRTech, розница, энергетика" />
+              </Field>
+              <Field label="География" optional>
+                <input maxLength={120} className={inputCls} value={form.geography} onChange={(e) => set("geography", e.target.value)} placeholder="Регион, страна или город" />
+              </Field>
+              <Field label="Бренд" optional>
+                <input maxLength={120} className={inputCls} value={form.brand} onChange={(e) => set("brand", e.target.value)} placeholder="Название компании или продукта" />
+              </Field>
+              <Field label="Период" group>
+                <Segmented label="Период исследования" className="[&>button]:px-1" value={form.periodDays} onChange={(v) => set("periodDays", v)}
+                  options={PERIODS.map((p) => ({ value: p, label: `${p} дн.` }))} />
               </Field>
             </div>
-            <Field label="География исследования">
-              <input className={inputCls} value={form.geography} onChange={(e) => set("geography", e.target.value)} placeholder="Страна, регион или город" />
-            </Field>
-            <Field label="Период" group>
-              <Segmented
-                label="Период исследования"
-                value={form.periodDays}
-                onChange={(v) => set("periodDays", v)}
-                options={PERIODS.map((p) => ({ value: p, label: `${p} дн.` }))}
-              />
-            </Field>
-            <div className="sm:col-span-2">
-              <Field label="Исследовательский вопрос">
-                <textarea className={cn(inputCls, "min-h-[84px] resize-y")} value={form.question} onChange={(e) => set("question", e.target.value)} placeholder="Какие изменения потребительского поведения бренд может использовать…" />
-              </Field>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {questions.map((q) => (
-                  <button key={q} type="button" onClick={() => set("question", q)} className="pressable rounded-md border border-dashed border-line-2 px-2 py-1 text-left text-xs text-ink-3 hover:border-accent hover:bg-accent-soft/40 hover:text-accent-ink">
-                    {q}
+            <details className="rounded-lg border border-line open:bg-paper/40" open={Boolean(revision && (form.brandDescription || form.audience)) || undefined}>
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Аудитория и контекст</summary>
+              <div className="space-y-4 px-4 pb-4">
+                <Field label="Целевая аудитория" optional>
+                  <input maxLength={500} className={inputCls} value={form.audience} onChange={(e) => set("audience", e.target.value)} placeholder="Например, рекрутеры в крупных компаниях" />
+                </Field>
+                <Field label="Позиционирование бренда" optional>
+                  <textarea maxLength={1000} className={cn(inputCls, "min-h-[64px] resize-y")} value={form.brandDescription} onChange={(e) => set("brandDescription", e.target.value)} placeholder="Что важно учесть при анализе бренда" />
+                </Field>
+              </div>
+            </details>
+            <details className="rounded-lg border border-line">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Примеры рынков и вопросов</summary>
+              <div className="flex flex-wrap gap-2 px-4 pb-4">
+                {PRESETS.map((p) => (
+                  <button key={p.name} type="button" aria-pressed={preset === p.name} onClick={() => applyPreset(p)} className={cn("pressable rounded-full border px-3 py-1 text-sm", preset === p.name ? "border-ink bg-ink text-white" : "border-line-2 bg-surface text-ink-2 hover:border-ink-4")}>
+                    {p.name}
                   </button>
                 ))}
+                {questions.map((q) => (
+                  <button key={q} type="button" onClick={() => set("question", q)} className="w-full rounded-md border border-dashed border-line-2 px-3 py-2 text-left text-sm text-ink-3 hover:bg-accent-soft">{q}</button>
+                ))}
               </div>
-            </div>
-            <div className="sm:col-span-2">
-              <Field label="Целевая аудитория бренда" optional>
-                <input className={inputCls} value={form.audience} onChange={(e) => set("audience", e.target.value)} placeholder="Напр.: жители крупных городов с ежедневными поездками" />
-              </Field>
-            </div>
-          </div>
+            </details>
+          </fieldset>
 
           {errors.length > 0 && (
             <div role="alert" className="mt-5 animate-fade-in rounded-lg border border-rose/30 bg-rose-soft px-4 py-3 text-sm text-rose">
@@ -234,13 +257,13 @@ export default function ResearchStudio() {
               </Button>
             ) : (
               <Button variant="secondary" size="lg" onClick={runDemo}>
-                <FlaskConical className="h-4 w-4" /> Демо-исследование без API
+                <FlaskConical className="h-4 w-4" /> Синтетическое демо
               </Button>
             )}
           </div>
         </Card>
 
-        <div className="space-y-4">
+        <div ref={activity} className="scroll-mt-20 space-y-4">
           {failure && (
             <Card role="alert" className="animate-scale-in border-rose/30 p-5">
               <div className="flex items-start gap-3">
@@ -258,7 +281,7 @@ export default function ResearchStudio() {
           )}
           {showProgress ? (
             <Card className="p-5">
-              <div className="mb-4 flex items-center gap-2 text-base font-medium"><Sparkles className="h-4 w-4 text-accent" /> Ход исследования</div>
+              <div className="mb-4 flex flex-wrap items-center gap-2 text-base font-medium"><Sparkles className="h-4 w-4 text-accent" /> Ход исследования <span className="ml-auto text-sm tabular text-ink-3">{Object.values(stages).filter((s) => s.status === "done").length} / {STAGES.length}</span></div>
               <ol className="space-y-4" aria-live="polite">
                 {STAGES.map((s) => {
                   const st = stages[s.id];
@@ -275,7 +298,7 @@ export default function ResearchStudio() {
                   );
                 })}
               </ol>
-              {running && <p className="mt-4 border-t border-line pt-3 text-xs text-ink-4">Реальный поиск и анализ занимают 1–3 минуты. Этапы отмечаются только по факту их выполнения на сервере; не закрывайте вкладку.</p>}
+              {running && <p className="mt-4 border-t border-line pt-3 text-xs text-ink-4">Этапы обновляются по мере выполнения. Оставьте вкладку открытой, пока формируется отчёт.</p>}
             </Card>
           ) : (
             <Card className="p-5">

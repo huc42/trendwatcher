@@ -4,6 +4,7 @@ import { Check, ClipboardCopy, Clapperboard, Megaphone, MessageSquare, RefreshCw
 import { Badge, Button, Segmented } from "./ui";
 import { cn } from "@/lib/cn";
 import { campaignBrief } from "@/lib/export";
+import { publicSourceUrl } from "@/lib/report";
 import { DEMO_ALTERNATIVES } from "@/lib/demo";
 import { store } from "@/lib/store";
 import { HAS_BACKEND, STATUS_TEXT, apiUrl } from "@/lib/api";
@@ -46,7 +47,8 @@ export function CampaignView({ research, campaign: c }: { research: Research; ca
                   — {l.sourceIds.map((id, i) => {
                     const s = src.get(id);
                     if (!s) return null;
-                    return <span key={id}>{i > 0 && "; "}{s.url ? <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">{s.sourceName}</a> : s.sourceName}</span>;
+                    const url = publicSourceUrl(s.url);
+                    return <span key={id}>{i > 0 && "; "}{url ? <a href={url} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">{s.sourceName}</a> : s.sourceName}</span>;
                   })}
                 </span>
               </li>

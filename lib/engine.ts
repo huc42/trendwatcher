@@ -25,12 +25,12 @@ const startDate = (end: string, days: number) => day(new Date(Date.parse(end) - 
 
 function brief(input: ResearchInput, asOf = day(new Date())) {
   return [
-    `Рынок/категория: ${input.market}`,
+    input.market ? `Рынок/категория: ${input.market}` : "Определи предмет исследования из вопроса.",
     input.brand ? `Бренд: ${input.brand}` : null,
     input.brandDescription ? `Позиционирование бренда: ${input.brandDescription}` : null,
-    `География: ${input.geography}`,
+    input.geography ? `География: ${input.geography}` : "Используй географию из вопроса. Если её нет, не ограничивай поиск одной страной и указывай регион каждого наблюдения.",
     `Период: последние ${input.periodDays} дней (с ${startDate(asOf, input.periodDays)} по ${asOf})`,
-    input.audience ? `Целевая аудитория бренда: ${input.audience}` : null,
+    input.audience ? `Целевая аудитория: ${input.audience}` : null,
     `Исследовательский вопрос: ${input.question}`,
   ]
     .filter(Boolean)
@@ -278,7 +278,7 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     model: `${providerName()} · ${LLM_MODEL()} + ${[...usedProviders].sort().join(", ")}`,
     evidence: analysis.evidence,
     input,
-    title: analysis.title || [input.brand, input.market].filter(Boolean).join(": "),
+    title: analysis.title || [input.brand, input.market].filter(Boolean).join(": ") || input.question,
     executiveSummary:
       interpretations.length
         ? interpretations.slice(0, 3).map((f) => `${f.statement} [${f.sourceIds.join(", ")}]`).join(" ")

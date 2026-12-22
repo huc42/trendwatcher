@@ -1,4 +1,5 @@
 "use client";
+import { researchTopic } from "@/lib/types";
 import { researchHref } from "@/lib/routes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -10,7 +11,7 @@ import { store, useResearches } from "@/lib/store";
 import { fmtDate, researchKpis, trendScore } from "@/lib/analytics";
 
 const STEPS = [
-  { icon: FileSearch, title: "Signal", text: "Веб-поиск по 6 ракурсам: поведение, инновации, коммуникации, исследования, конкуренты, культура." },
+  { icon: FileSearch, title: "Signal", text: "Поисковые запросы по вашей задаче с учётом периода и географии." },
   { icon: Layers, title: "Evidence", text: "Публикации группируются в независимые наблюдения; перепечатки не считаются доказательствами." },
   { icon: Lightbulb, title: "Insight", text: "Trend Score по 5 компонентам и продуктовая гипотеза с быстрым тестом и метрикой." },
   { icon: Megaphone, title: "Campaign", text: "Концепция кампании, привязанная к фактам: Big Idea, слоган, креативы, A/B-тест, KPI." },
@@ -30,13 +31,13 @@ export default function Overview() {
       <section className="mb-12 grid items-center gap-10 pt-2 lg:grid-cols-[1.15fr_1fr] lg:pt-4 [&>*]:min-w-0">
         <div className="animate-fade-up">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-xs text-ink-3">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden /> AI Market Intelligence для бренд-стратегов
+            <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden /> AI Research Workspace
           </div>
-          <h1 className="max-w-3xl font-serif text-3xl font-semibold text-balance sm:text-4xl">От рыночного сигнала до рекламной стратегии за несколько минут.</h1>
-          <p className="mt-4 max-w-xl text-md text-ink-3">Trendwatcher находит изменения рынка, проверяет, сколько за ними независимых доказательств, и превращает приоритетные тренды в продуктовые гипотезы и концепции кампаний.</p>
+          <h1 className="max-w-3xl font-serif text-3xl font-semibold text-balance sm:text-4xl">Исследуйте рынки и проверяйте гипотезы</h1>
+          <p className="mt-4 max-w-xl text-md text-ink-3">Задайте вопрос о рынке, технологии или компании. Trendwatcher найдёт публикации, покажет цитаты для проверки выводов и предложит продуктовые эксперименты.</p>
           <div className="mt-7 grid gap-2 sm:flex sm:flex-wrap sm:gap-3">
             <LinkButton href="/new" variant="primary" size="lg"><Plus className="h-4 w-4" aria-hidden /> Новое исследование</LinkButton>
-            <Button size="lg" onClick={demo}><FlaskConical className="h-4 w-4" aria-hidden /> <span className="sm:hidden">Демо-исследование</span><span className="hidden sm:inline">Демо: Pedigree × корма для собак</span></Button>
+            <Button size="lg" onClick={demo}><FlaskConical className="h-4 w-4" aria-hidden /> <span className="sm:hidden">Демо-исследование</span><span className="hidden sm:inline">Демо на синтетических данных</span></Button>
           </div>
         </div>
         <EvidenceFunnel />
@@ -70,7 +71,7 @@ export default function Overview() {
                     <span className="text-xs text-ink-4">{fmtDate(latest.createdAt)}</span>
                   </div>
                   <div className="mt-1 font-serif text-xl font-semibold">{latest.title}</div>
-                  <div className="mt-1 text-sm text-ink-3">{latest.input.brand} · {latest.input.market} · {latest.input.geography}</div>
+                  <div className="mt-1 text-sm text-ink-3">{[researchTopic(latest.input), latest.input.geography].filter(Boolean).join(" · ")}</div>
                 </div>
                 <div className="flex gap-6 text-center tabular">
                   {(() => { const k = researchKpis(latest); return [["Трендов", k.trends], ["Публикаций", k.publications], ["Независимых", k.independent]].map(([l, v]) => <div key={l as string}><div className="font-serif text-2xl font-semibold">{v}</div><div className="text-micro text-ink-4">{l}</div></div>); })()}

@@ -3,15 +3,19 @@ import { z } from "zod";
 export const PERIODS = [30, 90, 180, 365] as const;
 
 export const ResearchInputSchema = z.object({
-  market: z.string().trim().min(2, "Укажите рынок или категорию").max(200),
+  market: z.string().trim().max(200).optional().default(""),
   brand: z.string().trim().max(120).optional().default(""),
   brandDescription: z.string().trim().max(1000).optional().default(""),
-  geography: z.string().trim().min(2, "Укажите географию").max(120),
-  periodDays: z.union([z.literal(30), z.literal(90), z.literal(180), z.literal(365)]),
+  geography: z.string().trim().max(120).optional().default(""),
+  periodDays: z.union([z.literal(30), z.literal(90), z.literal(180), z.literal(365)]).default(180),
   question: z.string().trim().min(10, "Сформулируйте исследовательский вопрос (от 10 символов)").max(1000),
   audience: z.string().trim().max(500).optional().default(""),
 });
 export type ResearchInput = z.infer<typeof ResearchInputSchema>;
+
+export function researchTopic(input: ResearchInput) {
+  return [input.brand, input.market].filter(Boolean).join(" · ") || input.question;
+}
 
 export const EVIDENCE_TYPES = [
   "primary_research",

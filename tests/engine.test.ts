@@ -157,6 +157,17 @@ test("Happy path: dedup, period filter, reprint merge, campaigns linked to real 
   assert.deepEqual(done, ["plan", "search", "extract", "cluster", "score", "creative", "report"]);
 });
 
+test("A free-form question flows through planning and analysis without a default brand or market", async () => {
+  const task = { ...input, market: "", brand: "", geography: "" };
+  const report = await runResearch(task, () => {});
+  assert.equal(searchCalls, 6);
+  assert.ok(prompts[0].includes(task.question));
+  assert.match(prompts[0], /Используй географию из вопроса/);
+  assert.doesNotMatch(prompts.join(" "), /Pedigree|Aoba Cycles|Urban mobility/);
+  assert.deepEqual(report.input, task);
+  assert.ok(ResearchSchema.safeParse(report).success);
+});
+
 test("Two different requests produce independent research ids and inputs", async () => {
   mode = "ok";
   const a = await runResearch(input, () => {});
