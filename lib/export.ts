@@ -44,13 +44,13 @@ export function researchToMarkdown(r: Research): string {
   const lines: string[] = [
     `# ${plain(r.title)}`,
     r.mode === "demo" ? "> **ДЕМОНСТРАЦИОННОЕ ИССЛЕДОВАНИЕ.** Все публикации синтетические.\n" : "",
-    r.reviewedExample ? `> Сохранённый пример. Живой прогон ${plain(r.reviewedExample.runId)}. Источники и выводы сверены ${fmtDate(r.reviewedExample.reviewedAt)}.\n` : "",
+    r.reviewedExample ? `> Сохранённый пример. Живой прогон ${plain(r.reviewedExample.runId)}. Дата сверки источников и выводов · ${fmtDate(r.reviewedExample.reviewedAt)}\n` : "",
     ...bullets([["Бренд", r.input.brand], ["Рынок", r.input.market], ["География", r.input.geography],
       ["Период", `${r.input.periodDays} дней`], ["Вопрос", r.input.question], ["Дата", fmtDate(r.createdAt)], ["Модель", r.model ?? ""]]),
     `\n## Краткий вывод\n${plain(r.executiveSummary)}`,
     ...(effectReview ? [
       "\n## Измерения эффекта",
-      `Окно исследования · ${fmtDate(effectReview.from)} — ${fmtDate(effectReview.to)}.`,
+      `Окно исследования · ${fmtDate(effectReview.from)} — ${fmtDate(effectReview.to)}`,
       ...(effectReview.measurements.length ? effectReview.measurements.map((item) =>
         `- **${plain(item.result)}** · ${plain(item.metric)} · ${plain(item.stage)} · ${plain(item.geography)}. ${effectQualifiers(item)}. Период наблюдения · ${plain(item.period ?? "не указан в цитате")}. ${references(r, [item.sourceId])}`)
         : ["В доступных фрагментах не найдено измерений с указанными операцией, регионом и числовым результатом."]),

@@ -73,7 +73,7 @@ export function ResearchEvidence({ research }: { research: Research }) {
       {effectReview && (
         <Card className="mb-4 space-y-3 p-4 sm:p-5">
           <h3 className="font-medium">Измерения эффекта</h3>
-          <p className="text-sm text-ink-3">Окно исследования · {fmtDate(effectReview.from)} — {fmtDate(effectReview.to)}.</p>
+          <p className="text-sm text-ink-3">Окно исследования · {fmtDate(effectReview.from)} — {fmtDate(effectReview.to)}</p>
           {!effectReview.measurements.length && <p className="text-sm text-ink-2">В доступных фрагментах не найдено измерений с указанными операцией, регионом и числовым результатом.</p>}
           {effectReview.measurements.map((item, index) => {
             const source = byId.get(item.sourceId);
