@@ -44,6 +44,7 @@ export function researchToMarkdown(r: Research): string {
   const lines: string[] = [
     `# ${plain(r.title)}`,
     r.mode === "demo" ? "> **ДЕМОНСТРАЦИОННОЕ ИССЛЕДОВАНИЕ.** Все публикации синтетические.\n" : "",
+    r.reviewedExample ? `> Сохранённый пример. Живой прогон ${plain(r.reviewedExample.runId)}. Источники и выводы сверены ${fmtDate(r.reviewedExample.reviewedAt)}.\n` : "",
     ...bullets([["Бренд", r.input.brand], ["Рынок", r.input.market], ["География", r.input.geography],
       ["Период", `${r.input.periodDays} дней`], ["Вопрос", r.input.question], ["Дата", fmtDate(r.createdAt)], ["Модель", r.model ?? ""]]),
     `\n## Краткий вывод\n${plain(r.executiveSummary)}`,
@@ -56,7 +57,8 @@ export function researchToMarkdown(r: Research): string {
     ] : []),
     ...(r.evidence ? [
       "\n## Выводы и доказательства",
-      `${label}. Публикации с цитатами · ${quoted} из ${r.sources.length}. Запросы с цитатами · ${angles} из ${r.searchQueries.length}.`,
+      `${label}. Публикации с цитатами · ${quoted} из ${r.sources.length}.`,
+      ...(!r.reviewedExample ? [`Запросы с цитатами · ${angles} из ${r.searchQueries.length}.`] : []),
       "Сверьте контекст, регион и период с публикацией. Цитаты получены из поисковых фрагментов.",
       ...claims.map((f) => `- **${FINDING_LABELS[f.kind]}** · ${plain(f.statement)} ${references(r, f.sourceIds)}`),
       ...r.evidence.contradictions.map((c) => `- **Возможное противоречие** · ${plain(c.issue)} ${references(r, c.sourceIds)}`),

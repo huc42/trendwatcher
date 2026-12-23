@@ -104,6 +104,7 @@ beforeEach(() => {
   delete process.env.RESEARCH_PER_IP_PER_HOUR;
   delete process.env.MAX_CONCURRENT_RESEARCH;
   delete process.env.LIVE_ACCESS_TOKEN;
+  delete process.env.EFFECT_PAGE_EXTRACT;
   mode = "ok";
   prompts.length = 0;
   searchWindows.length = 0;
@@ -170,16 +171,46 @@ test("A free-form question flows through planning and analysis without a default
 });
 
 test("A request for measured outcomes reports the evidence gap after a successful search", async () => {
-  mode = "noTrends";
   const task = { ...input, question: "Где измерили эффект новых решений для городской мобильности?" };
   const report = await runResearch(task, () => {}, undefined, {
     queries: [{ angle: "Мобильность", query: "q" }], asOf: new Date().toISOString().slice(0, 10),
   });
   assert.ok(report.sources.some((source) => source.evidenceQuote));
   assert.deepEqual(report.evidence?.effectReview?.measurements, []);
+  assert.equal(report.trends.length, 0);
+  assert.notEqual(report.evidence?.sufficiency, "corroborated");
   assert.match(report.executiveSummary, /не найдено измерений эффекта/);
   assert.ok(ResearchSchema.safeParse(report).success);
   assert.ok(prompts.some((prompt) => prompt.includes("В effects верни")));
+});
+
+test("An explicitly dated older page survives as context but cannot support current findings", async () => {
+  process.env.EFFECT_PAGE_EXTRACT = "1";
+  mode = "noTrends";
+  const baseFetch = globalThis.fetch;
+  let extractCalls = 0;
+  globalThis.fetch = async (endpoint, req) => {
+    if (String(endpoint).endsWith("/extract")) {
+      extractCalls++;
+      const { urls } = JSON.parse(String(req?.body)) as { urls: string[] };
+      assert.ok(urls.length <= 3);
+      return Response.json({ results: [
+        { url: urls[0], raw_content: "Published date\n2020-03-03\nMobility Survey 2026 finds more commuter trips by bike." },
+        { url: "https://unrelated.example/page", raw_content: "Published date\n2020-01-01" },
+      ], usage: { credits: 1 } });
+    }
+    return baseFetch(endpoint, req);
+  };
+  const task = { ...input, question: "Где измерили эффект новых решений для городской мобильности?" };
+  const report = await runResearch(task, () => {}, undefined, {
+    queries: [{ angle: "Мобильность", query: "q" }], maxResults: 3,
+  });
+  assert.equal(extractCalls, 1);
+  const older = report.sources.find((source) => source.publishedOnPage === "2020-03-03");
+  assert.ok(older?.excerpt?.includes(" … "));
+  assert.ok(report.sources.some((source) => !source.publishedOnPage));
+  assert.ok(!report.evidence?.findings.some((f) => f.sourceIds.includes(older.id)));
+  assert.ok(report.limitations.some((limit) => limit.includes("1 из 3")));
 });
 
 test("Two different requests produce independent research ids and inputs", async () => {

@@ -12,11 +12,14 @@ import { useResearch } from "@/lib/store";
 import { ResearchEvidence } from "@/components/ResearchEvidence";
 import { reviseHref } from "@/lib/routes";
 import { publicSourceUrl } from "@/lib/report";
+import { findResearchExample } from "@/lib/research-example";
 
 function Dashboard() {
   const id = useSearchParams().get("id") ?? "";
-  const { ready, research } = useResearch(id);
-  if (!ready) return <PageSkeleton />;
+  const { ready, research: stored } = useResearch(id);
+  const example = findResearchExample(id);
+  const research = example ?? stored;
+  if (!ready && !example) return <PageSkeleton />;
   if (!research)
     return <EmptyState icon={<SearchX className="h-5 w-5" />} title="Исследование не найдено" text="Возможно, оно было удалено или сохранено в другом браузере. Исследования хранятся локально в вашем браузере." action={<LinkButton href="/new" variant="primary">Новое исследование</LinkButton>} />;
 

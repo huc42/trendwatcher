@@ -48,6 +48,8 @@ export const SourceSchema = z.object({
   searchProvider: z.string().optional(),
   excerpt: z.string().optional(),
   evidenceQuote: z.string().optional(),
+  publishedOnPage: z.iso.date().optional(),
+  addedPageExcerpt: z.boolean().optional(),
 });
 export type Source = z.infer<typeof SourceSchema>;
 
@@ -169,6 +171,7 @@ export const ResearchSchema = z.object({
   id: z.string(),
   createdAt: z.string(),
   mode: z.enum(["demo", "live"]),
+  reviewedExample: z.object({ runId: z.string().min(1), reviewedAt: z.iso.date() }).optional(),
   model: z.string().nullable(),
   input: ResearchInputSchema,
   evidence: ResearchEvidenceSchema.optional(),

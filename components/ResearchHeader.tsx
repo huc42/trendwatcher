@@ -23,10 +23,15 @@ export function ResearchHeader({ research }: { research: Research }) {
   return (
     <header className="mb-8">
       {research.mode === "demo" && <DemoBanner />}
+      {research.reviewedExample && (
+        <p className="mb-4 rounded-lg border border-accent/30 bg-accent-soft p-3 text-sm text-accent-ink">
+          Сохранённый пример на реальных данных от {fmtDate(research.createdAt)}. Источники и выводы сверены {fmtDate(research.reviewedExample.reviewedAt)}.
+        </p>
+      )}
       {store.temporary(research.id) && <p role="alert" className="mb-4 rounded-lg bg-amber-soft p-3 text-sm text-amber">В браузере нет места или отключено хранение. Отчёт доступен до обновления страницы. Скачайте его в Markdown или PDF.</p>}
       <div className="flex animate-fade-up flex-wrap items-start justify-between gap-4">
         <div className="min-w-0 max-w-3xl [overflow-wrap:anywhere]">
-          <div className="eyebrow mb-2 text-accent">{research.mode === "demo" ? "Демонстрационное исследование" : "Исследовательский отчёт"}</div>
+          <div className="eyebrow mb-2 text-accent">{research.mode === "demo" ? "Демонстрационное исследование" : research.reviewedExample ? "Проверенный пример" : "Исследовательский отчёт"}</div>
           <h1 className="font-serif text-2xl font-semibold text-balance sm:text-3xl">{research.title}</h1>
           <div className="mt-3"><ResearchMeta research={research} /></div>
         </div>

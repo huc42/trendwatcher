@@ -6,6 +6,10 @@ import { researchToMarkdown } from "../lib/export";
 import { buildDemoResearch } from "../lib/demo";
 import { hitsToSources } from "../lib/sanitize";
 import { ResearchSchema } from "../lib/types";
+import { explicitPublicationDate } from "../lib/review-extraction";
+import { sourceDateLabel } from "../lib/report";
+import { findResearchExample } from "../lib/research-example";
+import { hrtechExampleId } from "../lib/routes";
 
 const question = "Какие этапы найма уже автоматизируют AI-агенты в Европе и где измерили эффект?";
 const window = { from: "2026-09-24", to: "2026-12-23" };
@@ -93,4 +97,29 @@ test("Old reports still load and Markdown distinguishes a dated search hit from 
   assert.match(md, /дата в выдаче/);
   assert.match(md, /Запросы с цитатами/);
   assert.match(md, /\[operator\]\(<https:\/\/example\.org\/historical>\)/);
+});
+
+test("A labelled date on the page stays distinct from a search date and a study date", () => {
+  const date = explicitPublicationDate("Article title\nPublish date\n\nAugust 10, 2026\nThe trial started in July.");
+  assert.equal(date, "2026-08-10");
+  assert.equal(explicitPublicationDate("Last updated: December 14, 2026\nA survey ran on 2026-07-14"), null);
+  assert.equal(explicitPublicationDate("Published: 2026-02-30"), null);
+  assert.equal(explicitPublicationDate("Published: 2026-08-10\nPublished: 2026-12-14"), null);
+  const stale = { ...sources.find((s) => s.id === "current")!, publishedOnPage: date! };
+  assert.match(sourceDateLabel(stale), /дата в выдаче.*дата в тексте страницы/);
+  assert.equal(reviewEffects([current], [stale], window).measurements[0].scope, "uncertain");
+});
+
+test("The reviewed example is available outside local history and retains citations and provenance in export", () => {
+  const report = findResearchExample(hrtechExampleId);
+  assert.ok(report?.reviewedExample);
+  assert.equal(report.mode, "live");
+  assert.equal(findResearchExample("unknown"), null);
+  const ids = new Set(report.sources.map((source) => source.id));
+  assert.ok(report.evidence?.effectReview?.measurements.every((item) => ids.has(item.sourceId) && item.scope !== "in_window"));
+  const md = researchToMarkdown(report);
+  assert.match(md, /Сохранённый пример/);
+  assert.match(md, /Исторический контекст/);
+  assert.match(md, /adeccogroup\.com/);
+  assert.doesNotMatch(md, /ДЕМОНСТРАЦИОННОЕ ИССЛЕДОВАНИЕ/);
 });

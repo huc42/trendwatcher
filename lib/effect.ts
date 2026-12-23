@@ -48,12 +48,16 @@ export function reviewEffects(raw: unknown, sources: Source[], window: ResearchW
     const parsed = candidateSchema.safeParse(value);
     if (!parsed.success) continue;
     const item = parsed.data;
-    const quote = byId.get(item.sourceId)?.evidenceQuote;
+    const source = byId.get(item.sourceId);
+    const quote = source?.evidenceQuote;
     if (!quote || !/\d/u.test(item.result)) continue;
     if (![item.stage, item.geography, item.metric, item.result].every((field) => literalInQuote(field, quote))) continue;
     const period = item.period && literalInQuote(item.period, quote) ? item.period : null;
     if (measurements.some((m) => m.sourceId === item.sourceId && m.metric === item.metric && m.result === item.result)) continue;
-    measurements.push({ ...item, period, scope: scopeOf(period, window) });
+    const scope = scopeOf(period, window);
+    const pageDate = source.publishedOnPage;
+    const contradictsPage = pageDate && (pageDate < window.from || pageDate > window.to);
+    measurements.push({ ...item, period, scope: scope === "in_window" && contradictsPage ? "uncertain" : scope });
   }
   const order = { in_window: 0, historical: 1, uncertain: 2 };
   return { ...window, measurements: measurements.sort((a, b) => order[a.scope] - order[b.scope]).slice(0, 6) };

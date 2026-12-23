@@ -23,9 +23,12 @@ export function effectQualifiers(item: EffectEvidence) {
 }
 
 export function sourceDateLabel(source: Source) {
-  if (!source.publishedAt) return "дата не указана";
+  if (!source.publishedAt && !source.publishedOnPage) return "дата не указана";
   const label = source.verification === "demo" ? "дата демо-материала" : "дата в выдаче";
-  return `${label} ${fmtDate(source.publishedAt)}`;
+  return [
+    source.publishedAt && `${label} ${fmtDate(source.publishedAt)}`,
+    source.publishedOnPage && `дата в тексте страницы ${fmtDate(source.publishedOnPage)}`,
+  ].filter(Boolean).join(" · ");
 }
 
 export function publicSourceUrl(value: string | null) {

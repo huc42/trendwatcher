@@ -1,11 +1,12 @@
 "use client";
-import { researchHref } from "@/lib/routes";
+import { hrtechExampleHref, researchHref } from "@/lib/routes";
+import { findResearchExample } from "@/lib/research-example";
 import { HAS_BACKEND, STATUS_TEXT, apiUrl, fetchStatus, liveHeaders, type ServiceStatus } from "@/lib/api";
 import { LiveAccess } from "@/components/LiveAccess";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleDashed, FlaskConical, Loader2, Play, Sparkles, X } from "lucide-react";
-import { Button, Card, Field, PageSkeleton, Segmented, inputCls } from "@/components/ui";
+import { Button, Card, Field, LinkButton, PageSkeleton, Segmented, inputCls } from "@/components/ui";
 import { cn } from "@/lib/cn";
 import { buildDemoResearch } from "@/lib/demo";
 import { store } from "@/lib/store";
@@ -54,12 +55,13 @@ function StudioForm() {
   const protectedLive = status?.accessRequired || failure?.code === "ACCESS_REQUIRED";
   const abortRef = useRef<AbortController | null>(null);
 
-  const [revision, setRevision] = useState<"ready" | "missing" | null>(null);
+  const [revision, setRevision] = useState<"ready" | "example" | "missing" | null>(null);
   useEffect(() => {
-    const previous = from ? store.get(from) : null;
+    const example = from ? findResearchExample(from) : null;
+    const previous = example ?? (from ? store.get(from) : null);
     setForm(previous?.input ?? blankInput);
     setPreset(null);
-    setRevision(!from ? null : previous ? "ready" : "missing");
+    setRevision(!from ? null : example ? "example" : previous ? "ready" : "missing");
   }, [from]);
 
   const activity = useRef<HTMLDivElement>(null);
@@ -179,6 +181,7 @@ function StudioForm() {
           <div className="mb-2 eyebrow text-accent">Research Studio</div>
           <h1 className="font-serif text-3xl font-semibold ">Новое исследование</h1>
           <p className="mt-2 max-w-2xl text-base text-ink-3 sm:text-md">Задайте вопрос своими словами. Чтобы сузить поиск, укажите рынок, географию и период. Бренд можно пропустить.</p>
+          <LinkButton href={hrtechExampleHref} size="sm" className="mt-3">Открыть проверенный пример HRTech</LinkButton>
         </div>
         <div role="status" className={cn("flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-xs", status?.available ? "border-accent/30 bg-accent-soft text-accent-ink" : status ? "border-amber/30 bg-amber-soft text-amber" : "border-line-2 bg-surface text-ink-3")}>
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", status === null ? "bg-ink-4" : status.available ? "bg-accent" : "bg-amber")} />
@@ -197,7 +200,9 @@ function StudioForm() {
           <fieldset disabled={running} className="min-w-0 space-y-5">
             {revision && (
               <p role="status" className="rounded-lg bg-paper p-3 text-sm text-ink-2">
-                {revision === "ready" ? "Параметры взяты из истории. При запуске вы получите новый отчёт, исходный сохранится." : "Исходное исследование недоступно в этом браузере."}
+                {revision === "example" ? "Параметры взяты из проверенного примера. Ты можешь изменить вопрос, географию и период."
+                  : revision === "ready" ? "Параметры взяты из истории. При запуске вы получите новый отчёт, исходный сохранится."
+                  : "Исходное исследование недоступно в этом браузере."}
               </p>
             )}
             <Field label="Исследовательский вопрос">

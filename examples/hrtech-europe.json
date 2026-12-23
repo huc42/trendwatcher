@@ -1,0 +1,197 @@
+{
+  "id": "example-hrtech-europe",
+  "createdAt": "2026-12-23T14:38:25.237Z",
+  "mode": "live",
+  "reviewedExample": {
+    "runId": "r_my08moyc4kck",
+    "reviewedAt": "2026-12-23"
+  },
+  "model": "Groq · openai/gpt-oss-20b + tavily",
+  "input": {
+    "market": "",
+    "brand": "",
+    "brandDescription": "",
+    "geography": "",
+    "periodDays": 90,
+    "question": "Какие этапы найма уже автоматизируют AI-агенты в Европе и где измерили эффект?",
+    "audience": ""
+  },
+  "evidence": {
+    "sufficiency": "limited",
+    "findings": [
+      {
+        "kind": "interpretation",
+        "statement": "Adecco использовала агента для первичного общения с кандидатами при скрининге в Великобритании.",
+        "sourceIds": [
+          "A1"
+        ]
+      },
+      {
+        "kind": "interpretation",
+        "statement": "Job&Talent опубликовала оценку стоимости интервью. География и период этой оценки остаются неопределёнными.",
+        "sourceIds": [
+          "J1"
+        ]
+      },
+      {
+        "kind": "hypothesis",
+        "statement": "Для отдельного пилота можно сравнить время до согласованного списка кандидатов в сопоставимых вакансиях.",
+        "sourceIds": [
+          "A1",
+          "A2"
+        ]
+      }
+    ],
+    "contradictions": [],
+    "effectReview": {
+      "from": "2026-09-24",
+      "to": "2026-12-23",
+      "measurements": [
+        {
+          "sourceId": "A2",
+          "stage": "процессы найма",
+          "geography": "Великобритания",
+          "metric": "экономия времени",
+          "result": "около 15%",
+          "period": null,
+          "method": "operator_report",
+          "provenance": "primary",
+          "scope": "historical"
+        },
+        {
+          "sourceId": "B1",
+          "stage": "скрининг кандидатов",
+          "geography": "Великобритания и Ирландия",
+          "metric": "ускорение по оценке участников опроса",
+          "result": "26–50% по ответам 37% респондентов",
+          "period": null,
+          "method": "survey",
+          "provenance": "primary",
+          "scope": "historical"
+        },
+        {
+          "sourceId": "J1",
+          "stage": "интервью",
+          "geography": "не выделена",
+          "metric": "стоимость интервью против скрининга человеком",
+          "result": "на 80% ниже по сообщению компании",
+          "period": null,
+          "method": "operator_report",
+          "provenance": "primary",
+          "scope": "uncertain"
+        }
+      ]
+    }
+  },
+  "title": "AI-агенты в найме в Европе · проверка измерений",
+  "executiveSummary": "Adecco документирует первичный скрининг в Великобритании и сообщает примерно о 15% экономии времени процессов найма в более раннем кейсе. За выбранные 90 дней в проверенных публикациях не нашлось измерения с одновременно указанными географией и периодом наблюдения.",
+  "searchQueries": [
+    {
+      "angle": "Этапы найма, автоматизированные AI-агентами",
+      "query": "AI agents automate recruitment stages in Europe 2026"
+    },
+    {
+      "angle": "Измерение эффективности автоматизации найма",
+      "query": "effectiveness metrics of AI-driven hiring Europe 2026"
+    },
+    {
+      "angle": "Официальные данные и статистика по AI-рекрутингу",
+      "query": "official statistics AI recruitment Europe 2026"
+    },
+    {
+      "angle": "Независимая проверка внедрения AI-агентов в найме",
+      "query": "independent audit AI hiring agents Europe 2026"
+    },
+    {
+      "angle": "Регуляторные ограничения на AI в процессе найма",
+      "query": "EU regulations on AI hiring practices 2026"
+    },
+    {
+      "angle": "Сравнительный анализ эффектов AI и традиционных методов найма",
+      "query": "comparison of AI vs traditional hiring methods Europe 2026"
+    }
+  ],
+  "sources": [
+    {
+      "id": "A1",
+      "title": "Adecco Group · первичный скрининг кандидатов с Agentforce",
+      "url": "https://www.adeccogroup.com/our-group/media/press-releases/the-adecco-group-completes-successful-first-agentic-ai-implementation-at-scale",
+      "sourceName": "Adecco Group",
+      "publishedAt": null,
+      "geography": "Великобритания",
+      "summary": "Adecco описала применение AI-агента для первичного скрининга в Великобритании.",
+      "signal": "Пример внедрения в одной компании.",
+      "evidenceType": "company_announcement",
+      "originHint": "Adecco Group · первичный скрининг кандидатов с Agentforce",
+      "verification": "verified",
+      "query": null,
+      "excerpt": "Candidates engage with an AI agent via SMS or email in a written exchange that mirrors a live conversation.",
+      "evidenceQuote": "Candidates engage with an AI agent via SMS or email in a written exchange that mirrors a live conversation.",
+      "publishedOnPage": "2025-07-30"
+    },
+    {
+      "id": "A2",
+      "title": "Adecco Group · стенограмма результатов за 2025 год, страница 4",
+      "url": "https://www.adeccogroup.com/-/media/project/Adecco-Group/adeccogroup/PDF-Files/2026-Feb/Adecco-Group-Q425-Results-Prepared-Remarks_Transcript.pdf#page=4",
+      "sourceName": "Adecco Group",
+      "publishedAt": null,
+      "geography": "Великобритания",
+      "summary": "Компания сообщила примерно о 15% экономии времени процессов найма в Великобритании.",
+      "signal": "Самоотчёт оператора. На странице не указан точный календарный период измерения.",
+      "evidenceType": "company_announcement",
+      "originHint": "Adecco Group · стенограмма результатов за 2025 год, страница 4",
+      "verification": "verified",
+      "query": null,
+      "excerpt": "The UK agents have achieved approximately 15 percent time savings in recruiting processes, an encouraging start.",
+      "evidenceQuote": "The UK agents have achieved approximately 15 percent time savings in recruiting processes, an encouraging start.",
+      "publishedOnPage": "2026-02-25"
+    },
+    {
+      "id": "B1",
+      "title": "Bullhorn GRID · опрос рекрутеров Великобритании и Ирландии",
+      "url": "https://www.bullhorn.com/uk/news-and-press/press-releases/bullhorn-grid-report-recruitment-agencies-using-ai-see-stronger-growth-faster-placements/",
+      "sourceName": "Bullhorn",
+      "publishedAt": null,
+      "geography": "Великобритания и Ирландия",
+      "summary": "В выборке почти 300 специалистов 37% респондентов сообщили об ускорении скрининга на 26–50%.",
+      "signal": "Ответы об использовании AI в целом. Эксперимент по оценке конкретного агента не описан.",
+      "evidenceType": "primary_research",
+      "originHint": "Bullhorn GRID · опрос рекрутеров Великобритании и Ирландии",
+      "verification": "verified",
+      "query": null,
+      "excerpt": "37 percent of recruiters report AI has made screening 26 to 50 percent faster",
+      "evidenceQuote": "37 percent of recruiters report AI has made screening 26 to 50 percent faster",
+      "publishedOnPage": "2026-02-25"
+    },
+    {
+      "id": "J1",
+      "title": "Job&Talent · результаты работы агента Clara и прогноз EBITDA",
+      "url": "https://www.jobandtalent.com/news/jobandtalent-ai-transformation-ebitda-2026",
+      "sourceName": "Job&Talent",
+      "publishedAt": null,
+      "geography": null,
+      "summary": "Компания заявляет о более низкой стоимости AI-интервью по сравнению со скринингом человеком.",
+      "signal": "Публикация вышла в окне. Доля по Европе и даты наблюдений не выделены.",
+      "evidenceType": "company_announcement",
+      "originHint": "Job&Talent · результаты работы агента Clara и прогноз EBITDA",
+      "verification": "verified",
+      "query": null,
+      "excerpt": "6 million AI interviews at 80% lower cost",
+      "evidenceQuote": "6 million AI interviews at 80% lower cost",
+      "publishedOnPage": "2026-12-10"
+    }
+  ],
+  "observations": [],
+  "trends": [],
+  "limitations": [
+    "Эта редакция подготовлена после живого прогона. Для показа оставлены четыре первоисточника, часть из них найдена при отдельной проверке. Исходный машинный отчёт сохранён отдельно.",
+    "Дата публикации не устанавливает даты наблюдений. Adecco и Bullhorn опубликовали результаты до выбранного окна. Точные даты замеров не указаны в приведённых материалах.",
+    "Данные Adecco и Job&Talent опубликованы самими компаниями. Bullhorn измеряет ответы респондентов об AI в целом. Сравнить эти оценки напрямую или распространить их на Европу нельзя.",
+    "Тренды не выведены. Для оценки рынков и причинного эффекта потребуются сопоставимые измерения по странам и независимая проверка."
+  ],
+  "stats": {
+    "rawResults": 36,
+    "duplicateUrls": 1,
+    "unverifiedDropped": 17
+  }
+}

@@ -36,6 +36,7 @@ function Publication({ source }: { source: Source }) {
         <span className="font-mono font-medium text-accent-ink">{source.id}</span>
         <span>{href ? new URL(href).hostname.replace(/^www\./, "") : source.sourceName}</span>
         <span>· {sourceDateLabel(source)}</span>
+        {source.addedPageExcerpt && <span>· добавлен текст страницы</span>}
         <span>· {source.geography || "регион не указан"}</span>
         <Badge className="bg-paper-2 text-ink-3">{EVIDENCE_TYPE_LABELS[source.evidenceType]}</Badge>
       </div>
@@ -93,7 +94,9 @@ export function ResearchEvidence({ research }: { research: Research }) {
             <p className="font-medium">{label}</p>
             <p className="mt-1 text-sm text-ink-3">Цитаты из поисковых фрагментов. Сверьте контекст, регион и период с публикацией.</p>
           </div>
-          <div className="text-sm text-ink-3 tabular">Публикации с цитатами <b className="text-ink">{quoted} из {research.sources.length}</b> · Запросы с цитатами <b className="text-ink">{angles} из {research.searchQueries.length}</b></div>
+          <div className="text-sm text-ink-3 tabular">Публикации с цитатами <b className="text-ink">{quoted} из {research.sources.length}</b>
+            {!research.reviewedExample && <> · Запросы с цитатами <b className="text-ink">{angles} из {research.searchQueries.length}</b></>}
+          </div>
         </div>
         <div className={cn("divide-y divide-line print:block", view !== "claims" && "hidden")}>
           {panels.map((item, index) => (

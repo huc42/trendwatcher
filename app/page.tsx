@@ -1,6 +1,6 @@
 "use client";
 import { researchTopic } from "@/lib/types";
-import { researchHref } from "@/lib/routes";
+import { hrtechExampleHref, researchHref } from "@/lib/routes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, FileSearch, FlaskConical, Layers, Lightbulb, Megaphone, Plus } from "lucide-react";
@@ -37,6 +37,7 @@ export default function Overview() {
           <p className="mt-4 max-w-xl text-md text-ink-3">Задайте вопрос о рынке, технологии или компании. Trendwatcher найдёт публикации, покажет цитаты для проверки выводов и предложит продуктовые эксперименты.</p>
           <div className="mt-7 grid gap-2 sm:flex sm:flex-wrap sm:gap-3">
             <LinkButton href="/new" variant="primary" size="lg"><Plus className="h-4 w-4" aria-hidden /> Новое исследование</LinkButton>
+            <LinkButton href={hrtechExampleHref} size="lg"><FileSearch className="h-4 w-4" aria-hidden /> Проверенный пример HRTech</LinkButton>
             <Button size="lg" onClick={demo}><FlaskConical className="h-4 w-4" aria-hidden /> <span className="sm:hidden">Демо-исследование</span><span className="hidden sm:inline">Демо на синтетических данных</span></Button>
           </div>
         </div>

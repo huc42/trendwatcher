@@ -5,6 +5,7 @@ import { callJson, EngineError, LLM_MODEL, providerName, type ModelUsage } from 
 import { configuredSearchProviders, searchWithFallback, type SearchAttempt, type SearchProvider } from "./search";
 import { quoteCandidates, UNTRUSTED_EVIDENCE } from "./evidence";
 import { asksAboutMeasuredEffect, measuredEffectSummary, reviewEffects } from "./effect";
+import { expandEffectSources } from "./effect-extraction";
 import { applyEnrichment, hitsToSources, sanitizeAnalysis, sanitizeCampaign, sanitizeCreative } from "./sanitize";
 import type { CampaignConcept, Research, ResearchEvent, ResearchInput, Source, Trend } from "./types";
 
@@ -65,6 +66,9 @@ export async function planQueries(input: ResearchInput, context: ModelContext, a
 const MAX_SOURCES = 24;
 
 async function enrich(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string) {
+  const measurementPriority = asksAboutMeasuredEffect(input.question)
+    ? " Предпочитай полезный для вопроса фрагмент с наблюдаемым числовым результатом. Выбирай по возможности фрагмент, где одновременно указаны операция, место и время измерения. Число участников или продуктов не является результатом."
+    : "";
   const out: Source[] = [];
   let irrelevant = 0;
   let unprocessed = 0;
@@ -77,7 +81,7 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
     const r = await callJson(
       {
         instructions:
-          `Ты — аналитик рыночных исследований. Работаешь только с переданными фрагментами. ${UNTRUSTED_EVIDENCE} Дай ровно по одной записи на каждый ID, даже для нерелевантных. Поля summary и signal на русском. Из passages данного ID выбери индекс одного конкретного наблюдения с законченным смыслом. Не копируй текст. Если нет подтверждения, только меню, прогноз или реклама, quoteIndex=null. География наблюдения должна следовать из публикации. При несовпадении региона или предмета relevant=false. Не считай пересказ чужой работы первичным исследованием.`,
+          `Ты — аналитик рыночных исследований. Работаешь только с переданными фрагментами. ${UNTRUSTED_EVIDENCE} Дай ровно по одной записи на каждый ID, даже для нерелевантных. Поля summary и signal на русском. Из passages данного ID выбери индекс одного конкретного наблюдения с законченным смыслом. Не копируй текст. Если нет подтверждения, только меню, прогноз или реклама, quoteIndex=null. География наблюдения должна следовать из публикации. При несовпадении региона или предмета relevant=false. Не считай пересказ чужой работы первичным исследованием.${measurementPriority}`,
         input: `Контекст исследования:\n${brief(input, asOf)}\n\nПубликации:\n${list}\n\nВерни JSON. Укажи quoteIndex как целое число из index либо null. Пропущенные сведения обозначь null. Формат:
 {"items":[{"id":"ID","relevant":true,"quoteIndex":null,"sourceName":"издатель","summary":"одно короткое предложение по тексту","signal":"что это означает","evidenceType":"primary_research|company_announcement|industry_media|news|report|social|expert_opinion|other","originHint":"название исходного исследования или организации","geography":"география наблюдения"}]}`,
         maxTokens: 3000,
@@ -95,6 +99,9 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
 /* ---------- Stage 3+4+5: clustering, evidence, scoring ---------- */
 async function analyze(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string, researchOnly = false) {
   const measure = asksAboutMeasuredEffect(input.question);
+  const from = startDate(asOf, input.periodDays);
+  const usable = sources.filter((s) => !s.publishedOnPage || (s.publishedOnPage >= from && s.publishedOnPage <= asOf));
+  const eligible = new Set(usable.map((s) => s.id));
   const measurementTask = measure
     ? "6. В effects верни до 6 измеренных результатов по задаче, включая старые измерения из свежих пересказов. Из одной цитаты дословно скопируй stage (операцию), geography, metric, result (число с единицей и оговорками) и period (явный период самого наблюдения, иначе null). Верни [] при отсутствии результатов. Не копируй дату публикации в period, не достраивай географию и не записывай число респондентов, число запущенных агентов, прогноз или план внедрения как измеренный эффект. Самоотчёт опроса сохраняй как survey, заявление о результатах своих операций как operator_report. Пересказ чужого измерения отмечай как secondary. Идентификатор записи — ID публикации с цитатой."
     : "";
@@ -102,7 +109,8 @@ async function analyze(input: ResearchInput, sources: Source[], context: ModelCo
     ? '"effects":[{"sourceId":"S1_1","stage":"дословный фрагмент","geography":"дословный фрагмент","metric":"дословный фрагмент","result":"дословный фрагмент","period":null,"method":"survey|operator_report|experiment|observational","provenance":"primary|secondary|unknown"}],'
     : "";
   const list = JSON.stringify(sources.map((s) => ({
-    id: s.id, searchDate: s.publishedAt, type: s.evidenceType, origin: s.originHint?.slice(0, 55),
+    id: s.id, searchDate: s.publishedAt, pageDate: s.publishedOnPage, historicalContext: !eligible.has(s.id),
+    type: s.evidenceType, origin: s.originHint?.slice(0, 55),
     title: s.title.slice(0, 100), geography: s.geography, host: s.sourceName, quote: s.evidenceQuote,
   })));
   const opportunityField = researchOnly
@@ -122,7 +130,7 @@ ${list}
 2. Выдели до ${researchOnly ? 2 : 4} рыночных трендов по задаче. Объединяй близкие наблюдения в один тренд, чтобы по возможности у него было 2+ независимых наблюдения. Если доказательств мало, верни меньше трендов или пустой список.
 3. Оцени компоненты скоринга 0–100 с кратким обоснованием: relevance (релевантность бренду), evidence (сила доказательной базы: число независимых наблюдений, качество первоисточников), recency (актуальность дат), product (потенциал продуктового применения), advertising (потенциал рекламного применения). Тренд из одного наблюдения — слабый сигнал, evidence не выше 40.
 4. Верни до 4 ключевых выводов в findings. Отмечай выводы как interpretation или hypothesis и связывай их с ID цитируемых публикаций. Не добавляй URL и факты вне цитат.
-5. Если две цитаты расходятся по одной метрике, географии и периоду или дают противоположные выводы по сопоставимому вопросу, укажи это в contradictions. Приведи ровно два ID. Пропущенные измерения и разные условия относятся к limitations. Дата поискового API относится к публикации. Новая публикация может пересказывать старое измерение. Возможность функции сама по себе не подтверждает её внедрение. Для внедрения назови компанию и место, явно указанные в цитате.
+5. Если две цитаты расходятся по одной метрике, географии и периоду или дают противоположные выводы по сопоставимому вопросу, укажи это в contradictions. Приведи ровно два ID. Пропущенные измерения и разные условия относятся к limitations. Дата поискового API относится к публикации. Новая публикация может пересказывать старое измерение. Записи historicalContext=true можно использовать в effects как контекст. Не используй эти записи для observations, trends, findings и contradictions. Возможность функции сама по себе не подтверждает её внедрение. Для внедрения назови компанию и место, явно указанные в цитате.
 ${measurementTask}
 
 Формат (кратко, без лишнего текста):
@@ -139,10 +147,10 @@ ${measurementTask}
       ...context,
     },
     (raw) => {
-      const analysis = sanitizeAnalysis(raw, sources);
+      const analysis = sanitizeAnalysis(raw, usable);
       if (measure) {
         const proposed = z.object({ effects: z.unknown().optional() }).safeParse(raw).data?.effects;
-        analysis.evidence.effectReview = reviewEffects(proposed, sources, { from: startDate(asOf, input.periodDays), to: asOf });
+        analysis.evidence.effectReview = reviewEffects(proposed, sources, { from, to: asOf });
       }
       return analysis;
     },
@@ -263,17 +271,23 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
   // Period filter: drop publications with a known date older than the period (unknown dates are kept and flagged).
   const inPeriod = kept.filter((s) => !s.publishedAt || (s.publishedAt >= from && s.publishedAt <= to));
   const outOfPeriod = kept.length - inPeriod.length;
-  const missingContent = inPeriod.filter((s) => !s.excerpt).length;
-  const capped = inPeriod.filter((s) => s.excerpt).slice(0, MAX_SOURCES);
-  if (!capped.length && failures.length) {
-    throw new EngineError("SEARCH_FAILED", "Часть поисковых запросов завершилась ошибкой, а остальные не дали публикаций за выбранный период.");
-  }
   if (inPeriod.length === 0)
     throw new EngineError("NO_RESULTS", "Поиск не нашёл публикаций за выбранный период. Попробуйте расширить период, географию или переформулировать вопрос.");
   emit({ type: "stage", stage: "search", status: "done", detail: `${inPeriod.length} публикаций · ${duplicates} дублей · ${outOfPeriod} вне периода` });
+  emit({ type: "stage", stage: "extract", status: "running", detail: "Подготовка фрагментов источников" });
+  const expansion = !options.researchOnly && process.env.EFFECT_PAGE_EXTRACT === "1" &&
+    providers.some((p) => p.id === "tavily") && asksAboutMeasuredEffect(input.question)
+    ? await expandEffectSources(inPeriod.slice(0, MAX_SOURCES), input.question, signal)
+    : null;
+  const forAnalysis = expansion ? [...expansion.sources, ...inPeriod.slice(MAX_SOURCES)] : inPeriod;
+  const missingContent = forAnalysis.filter((s) => !s.excerpt).length;
+  const capped = forAnalysis.filter((s) => s.excerpt).slice(0, MAX_SOURCES);
+  if (!capped.length && failures.length) {
+    throw new EngineError("SEARCH_FAILED", "Часть поисковых запросов завершилась ошибкой, а остальные не дали доступных фрагментов.");
+  }
   emit({ type: "stage", stage: "extract", status: "running", detail: `Классификация ${capped.length} фрагментов` });
   const enriched = await enrich(input, capped, context, to);
-  const sources = [...enriched.sources, ...inPeriod.filter((s) => !s.excerpt).slice(0, Math.max(0, MAX_SOURCES - enriched.sources.length))];
+  const sources = [...enriched.sources, ...forAnalysis.filter((s) => !s.excerpt).slice(0, Math.max(0, MAX_SOURCES - enriched.sources.length))];
   const { unprocessed } = enriched;
   const evidenceSources = enriched.sources.filter((s) => s.evidenceQuote);
   emit({ type: "stage", stage: "extract", status: "done", detail: `${evidenceSources.length} публикаций с дословной цитатой` });
@@ -284,6 +298,16 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     : sanitizeAnalysis({ observations: [], trends: [] }, []);
   if (!analysis.evidence.effectReview && asksAboutMeasuredEffect(input.question)) {
     analysis.evidence.effectReview = { from, to, measurements: [] };
+  }
+  // For an impact question, citations about capabilities alone cannot establish
+  // a scored market trend or a claim about an effect observed in the window.
+  const missingEffect = analysis.evidence.effectReview &&
+    !analysis.evidence.effectReview.measurements.some((item) => item.scope === "in_window");
+  if (missingEffect) {
+    analysis.trends = [];
+    analysis.evidence.findings = analysis.evidence.findings.filter((finding) => finding.kind !== "interpretation");
+    if (analysis.evidence.sufficiency === "corroborated") analysis.evidence.sufficiency = "limited";
+    analysis.limitations.push("Для вопроса об эффекте тренды и интерпретации требуют измерений с указанной географией и периодом в выбранном окне.");
   }
   const reprints = analysis.observations.reduce((a, o) => a + o.sourceIds.length - 1, 0);
   emit({ type: "stage", stage: "cluster", status: "done", detail: `${analysis.observations.length} наблюдений · ${reprints} перепечаток · ${analysis.trends.length} трендов` });
@@ -314,6 +338,10 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
       ...analysis.limitations,
       ...(analysis.evidence.sufficiency === "insufficient" ? ["Не найдено пригодных цитат. Тренды и гипотезы по этим материалам не формируются."] : []),
       ...(unprocessed ? [`Модель пропустила публикаций при извлечении: ${unprocessed}. Они не подтверждают выводы.`] : []),
+      ...(expansion?.attempted ? [`Tavily Extract вернул фрагменты для ${expansion.completed} из ${expansion.attempted} выбранных страниц.`] : []),
+      ...(expansion?.error ? ["Дополнительное извлечение было недоступно. Анализ использовал фрагменты поиска."] : []),
+      ...(sources.some((s) => s.publishedOnPage && (s.publishedOnPage < from || s.publishedOnPage > to))
+        ? ["Публикации с датой на странице за пределами окна сохранены для контекста и исключены из доказательств текущих трендов."] : []),
       ...(evidenceSources.some((s) => !s.geography) ? ["Для части цитат не установлена география наблюдения. Применимость к целевому рынку требует проверки."] : []),
       ...(input.brand && !evidenceSources.some((s) => s.evidenceQuote?.toLowerCase().includes(input.brand.toLowerCase())) ? ["В проверенных цитатах нет прямого упоминания указанного бренда."] : []),
       ...(missingContent ? [`У ${missingContent} публикаций нет доступного фрагмента. Они не использованы как доказательства.`] : []),
