@@ -1,4 +1,32 @@
-import type { Research, Source } from "./types";
+import type { EffectEvidence, Research, Source } from "./types";
+import { fmtDate } from "./analytics";
+
+const effectScope: Record<EffectEvidence["scope"], string> = {
+  in_window: "Период измерения в окне",
+  historical: "Исторический контекст",
+  uncertain: "Принадлежность к окну не установлена",
+};
+const effectMethod: Record<EffectEvidence["method"], string> = {
+  survey: "Ответы участников опроса",
+  operator_report: "Сообщение компании о своём результате",
+  experiment: "Эксперимент",
+  observational: "Наблюдательные данные",
+};
+const effectProvenance: Record<EffectEvidence["provenance"], string> = {
+  primary: "Материал заявлен как первичный",
+  secondary: "Пересказ",
+  unknown: "Происхождение данных не установлено",
+};
+
+export function effectQualifiers(item: EffectEvidence) {
+  return [effectScope[item.scope], effectMethod[item.method], effectProvenance[item.provenance]].join(" · ");
+}
+
+export function sourceDateLabel(source: Source) {
+  if (!source.publishedAt) return "дата не указана";
+  const label = source.verification === "demo" ? "дата демо-материала" : "дата в выдаче";
+  return `${label} ${fmtDate(source.publishedAt)}`;
+}
 
 export function publicSourceUrl(value: string | null) {
   if (!value) return null;

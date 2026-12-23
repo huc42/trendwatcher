@@ -4,6 +4,7 @@ import { dedupeSources, trendSourceIds } from "./analytics";
 import { callJson, EngineError, LLM_MODEL, providerName, type ModelUsage } from "./llm";
 import { configuredSearchProviders, searchWithFallback, type SearchAttempt, type SearchProvider } from "./search";
 import { quoteCandidates, UNTRUSTED_EVIDENCE } from "./evidence";
+import { asksAboutMeasuredEffect, measuredEffectSummary, reviewEffects } from "./effect";
 import { applyEnrichment, hitsToSources, sanitizeAnalysis, sanitizeCampaign, sanitizeCreative } from "./sanitize";
 import type { CampaignConcept, Research, ResearchEvent, ResearchInput, Source, Trend } from "./types";
 
@@ -93,8 +94,15 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
 
 /* ---------- Stage 3+4+5: clustering, evidence, scoring ---------- */
 async function analyze(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string, researchOnly = false) {
+  const measure = asksAboutMeasuredEffect(input.question);
+  const measurementTask = measure
+    ? "6. В effects верни до 6 измеренных результатов по задаче, включая старые измерения из свежих пересказов. Из одной цитаты дословно скопируй stage (операцию), geography, metric, result (число с единицей и оговорками) и period (явный период самого наблюдения, иначе null). Верни [] при отсутствии результатов. Не копируй дату публикации в period, не достраивай географию и не записывай число респондентов, число запущенных агентов, прогноз или план внедрения как измеренный эффект. Самоотчёт опроса сохраняй как survey, заявление о результатах своих операций как operator_report. Пересказ чужого измерения отмечай как secondary. Идентификатор записи — ID публикации с цитатой."
+    : "";
+  const measurementField = measure
+    ? '"effects":[{"sourceId":"S1_1","stage":"дословный фрагмент","geography":"дословный фрагмент","metric":"дословный фрагмент","result":"дословный фрагмент","period":null,"method":"survey|operator_report|experiment|observational","provenance":"primary|secondary|unknown"}],'
+    : "";
   const list = JSON.stringify(sources.map((s) => ({
-    id: s.id, date: s.publishedAt, type: s.evidenceType, origin: s.originHint?.slice(0, 55),
+    id: s.id, searchDate: s.publishedAt, type: s.evidenceType, origin: s.originHint?.slice(0, 55),
     title: s.title.slice(0, 100), geography: s.geography, host: s.sourceName, quote: s.evidenceQuote,
   })));
   const opportunityField = researchOnly
@@ -114,10 +122,11 @@ ${list}
 2. Выдели до ${researchOnly ? 2 : 4} рыночных трендов по задаче. Объединяй близкие наблюдения в один тренд, чтобы по возможности у него было 2+ независимых наблюдения. Если доказательств мало, верни меньше трендов или пустой список.
 3. Оцени компоненты скоринга 0–100 с кратким обоснованием: relevance (релевантность бренду), evidence (сила доказательной базы: число независимых наблюдений, качество первоисточников), recency (актуальность дат), product (потенциал продуктового применения), advertising (потенциал рекламного применения). Тренд из одного наблюдения — слабый сигнал, evidence не выше 40.
 4. Верни до 4 ключевых выводов в findings. Отмечай выводы как interpretation или hypothesis и связывай их с ID цитируемых публикаций. Не добавляй URL и факты вне цитат.
-5. Если две цитаты расходятся по одной метрике, географии и периоду или дают противоположные выводы по сопоставимому вопросу, укажи это в contradictions. Приведи ровно два ID. Различные контексты сами по себе не противоречие. Укажи ограничения.
+5. Если две цитаты расходятся по одной метрике, географии и периоду или дают противоположные выводы по сопоставимому вопросу, укажи это в contradictions. Приведи ровно два ID. Пропущенные измерения и разные условия относятся к limitations. Дата поискового API относится к публикации. Новая публикация может пересказывать старое измерение. Возможность функции сама по себе не подтверждает её внедрение. Для внедрения назови компанию и место, явно указанные в цитате.
+${measurementTask}
 
 Формат (кратко, без лишнего текста):
-{"title":"название исследования",
+{"title":"название исследования",${measurementField}
 "limitations":["ограничение исследования"],
 "findings":[{"kind":"interpretation|hypothesis","statement":"вывод","sourceIds":["S1_1"]}],
 "contradictions":[{"issue":"в чём расхождение","sourceIds":["S1_1","S2_1"]}],
@@ -129,7 +138,14 @@ ${list}
       timeoutMs: 65_000,
       ...context,
     },
-    (raw) => sanitizeAnalysis(raw, sources),
+    (raw) => {
+      const analysis = sanitizeAnalysis(raw, sources);
+      if (measure) {
+        const proposed = z.object({ effects: z.unknown().optional() }).safeParse(raw).data?.effects;
+        analysis.evidence.effectReview = reviewEffects(proposed, sources, { from: startDate(asOf, input.periodDays), to: asOf });
+      }
+      return analysis;
+    },
   );
   return value;
 }
@@ -266,11 +282,21 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
   const analysis = evidenceSources.length
     ? await analyze(input, evidenceSources, context, to, options.researchOnly)
     : sanitizeAnalysis({ observations: [], trends: [] }, []);
+  if (!analysis.evidence.effectReview && asksAboutMeasuredEffect(input.question)) {
+    analysis.evidence.effectReview = { from, to, measurements: [] };
+  }
   const reprints = analysis.observations.reduce((a, o) => a + o.sourceIds.length - 1, 0);
   emit({ type: "stage", stage: "cluster", status: "done", detail: `${analysis.observations.length} наблюдений · ${reprints} перепечаток · ${analysis.trends.length} трендов` });
   emit({ type: "stage", stage: "score", status: "done", detail: analysis.trends.length ? "Trend Score рассчитан программно по 5 компонентам" : "Недостаточно доказательств для трендов" });
 
   const interpretations = analysis.evidence.findings.filter((f) => f.kind === "interpretation");
+  const summary = analysis.evidence.effectReview
+    ? measuredEffectSummary(analysis.evidence.effectReview)
+    : interpretations.length
+      ? interpretations.slice(0, 3).map((f) => `${f.statement} [${f.sourceIds.join(", ")}]`).join(" ")
+      : analysis.evidence.sufficiency === "insufficient"
+        ? "Доказательств для содержательного вывода недостаточно."
+        : "Доступные цитаты, результаты анализа и ограничения приведены ниже.";
   const researchBase: Research = {
     id: `r_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     createdAt: new Date().toISOString(),
@@ -279,12 +305,7 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     evidence: analysis.evidence,
     input,
     title: analysis.title || [input.brand, input.market].filter(Boolean).join(": ") || input.question,
-    executiveSummary:
-      interpretations.length
-        ? interpretations.slice(0, 3).map((f) => `${f.statement} [${f.sourceIds.join(", ")}]`).join(" ")
-        : analysis.evidence.sufficiency === "insufficient"
-          ? "Доказательств для содержательного вывода недостаточно."
-          : "Доступные цитаты, результаты анализа и ограничения приведены ниже.",
+    executiveSummary: summary,
     searchQueries: queries,
     sources,
     observations: analysis.observations,
@@ -298,7 +319,8 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
       ...(missingContent ? [`У ${missingContent} публикаций нет доступного фрагмента. Они не использованы как доказательства.`] : []),
       ...(failures.length ? [`Не выполнено поисковых запросов: ${failures.length} из ${queries.length}.`] : []),
       ...(sources.some((s) => !s.publishedAt) ? ["У части публикаций поисковый сервис не сообщил дату — она помечена как «не указана»."] : []),
-      "Источники получены через поисковый API; краткие содержания составлены моделью по фрагментам публикаций.",
+      "Даты публикаций указаны по данным поискового API. Они могут отличаться от дат на страницах и от периода наблюдений.",
+      "Источники получены через поисковый API. Краткие содержания составлены моделью по фрагментам публикаций.",
       "Trend Score — внутренняя эвристическая оценка приоритетности, а не измерение роста рынка.",
     ],
     stats: {

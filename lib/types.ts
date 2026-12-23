@@ -128,6 +128,19 @@ export const TrendSchema = z.object({
 });
 export type Trend = z.infer<typeof TrendSchema>;
 
+export const EffectEvidenceSchema = z.object({
+  sourceId: z.string().min(1),
+  stage: z.string().trim().min(2).max(100),
+  geography: z.string().trim().min(2).max(100),
+  metric: z.string().trim().min(2).max(100),
+  result: z.string().trim().min(2).max(150),
+  period: z.string().trim().min(2).max(100).nullable(),
+  method: z.enum(["survey", "operator_report", "experiment", "observational"]),
+  provenance: z.enum(["primary", "secondary", "unknown"]),
+  scope: z.enum(["in_window", "historical", "uncertain"]),
+});
+export type EffectEvidence = z.infer<typeof EffectEvidenceSchema>;
+
 export const ResearchEvidenceSchema = z.object({
   sufficiency: z.enum(["insufficient", "limited", "corroborated"]),
   findings: z.array(z.object({
@@ -139,6 +152,11 @@ export const ResearchEvidenceSchema = z.object({
     issue: z.string(),
     sourceIds: z.tuple([z.string(), z.string()]),
   })),
+  effectReview: z.object({
+    from: z.iso.date(),
+    to: z.iso.date(),
+    measurements: z.array(EffectEvidenceSchema).max(6),
+  }).optional(),
 });
 export type ResearchEvidence = z.infer<typeof ResearchEvidenceSchema>;
 export const FINDING_LABELS = {

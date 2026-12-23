@@ -4,7 +4,7 @@ import { ChevronDown, ExternalLink, Search } from "lucide-react";
 import { Badge, Card, SectionTitle, Segmented, inputCls } from "./ui";
 import { EVIDENCE_TYPE_LABELS, fmtDate } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
-import { evidenceSummary, publicSourceUrl, sourceMatches } from "@/lib/report";
+import { effectQualifiers, evidenceSummary, publicSourceUrl, sourceDateLabel, sourceMatches } from "@/lib/report";
 import { FINDING_LABELS, type Research, type Source } from "@/lib/types";
 
 export function SourcePassage({ source }: { source: Source }) {
@@ -35,7 +35,7 @@ function Publication({ source }: { source: Source }) {
       <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
         <span className="font-mono font-medium text-accent-ink">{source.id}</span>
         <span>{href ? new URL(href).hostname.replace(/^www\./, "") : source.sourceName}</span>
-        <span>· {fmtDate(source.publishedAt)}</span>
+        <span>· {sourceDateLabel(source)}</span>
         <span>· {source.geography || "регион не указан"}</span>
         <Badge className="bg-paper-2 text-ink-3">{EVIDENCE_TYPE_LABELS[source.evidenceType]}</Badge>
       </div>
@@ -57,6 +57,7 @@ export function ResearchEvidence({ research }: { research: Research }) {
   const [onlyQuoted, setOnlyQuoted] = useState(false);
   if (!research.evidence) return null;
   const byId = new Map(research.sources.map((s) => [s.id, s]));
+  const effectReview = research.evidence.effectReview;
   const filtered = research.sources.filter((s) => (!onlyQuoted || s.evidenceQuote) && sourceMatches(s, query));
   const panels = [
     ...claims.map((f) => ({ label: FINDING_LABELS[f.kind], text: f.statement, ids: f.sourceIds, caution: false })),
@@ -68,13 +69,31 @@ export function ResearchEvidence({ research }: { research: Research }) {
         <Segmented label="Содержание отчёта" size="sm" className="no-print" value={view} onChange={setView}
           options={[{ value: "claims", label: `Выводы · ${claims.length}` }, { value: "sources", label: `Источники · ${research.sources.length}` }]} />
       } />
+      {effectReview && (
+        <Card className="mb-4 space-y-3 p-4 sm:p-5">
+          <h3 className="font-medium">Измерения эффекта</h3>
+          <p className="text-sm text-ink-3">Окно исследования · {fmtDate(effectReview.from)} — {fmtDate(effectReview.to)}.</p>
+          {!effectReview.measurements.length && <p className="text-sm text-ink-2">В доступных фрагментах не найдено измерений с указанными операцией, регионом и числовым результатом.</p>}
+          {effectReview.measurements.map((item, index) => {
+            const source = byId.get(item.sourceId);
+            return (
+              <article key={index} className="space-y-1 break-inside-avoid border-t border-line pt-3">
+                <p className="text-sm text-ink-3">{effectQualifiers(item)}</p>
+                <p className="text-sm [overflow-wrap:anywhere]"><b>{item.result}</b> · {item.metric} · {item.stage} · {item.geography}</p>
+                <p className="text-sm text-ink-3">Период наблюдения · {item.period ?? "не указан в цитате"}</p>
+                {source && <Publication source={source} />}
+              </article>
+            );
+          })}
+        </Card>
+      )}
       <Card className="divide-y divide-line [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-start justify-between gap-2 p-4 sm:px-5">
           <div>
             <p className="font-medium">{label}</p>
             <p className="mt-1 text-sm text-ink-3">Цитаты из поисковых фрагментов. Сверьте контекст, регион и период с публикацией.</p>
           </div>
-          <div className="text-sm text-ink-3 tabular">С цитатами <b className="text-ink">{quoted} из {research.sources.length}</b> · Ракурсы <b className="text-ink">{angles} из {research.searchQueries.length}</b></div>
+          <div className="text-sm text-ink-3 tabular">Публикации с цитатами <b className="text-ink">{quoted} из {research.sources.length}</b> · Запросы с цитатами <b className="text-ink">{angles} из {research.searchQueries.length}</b></div>
         </div>
         <div className={cn("divide-y divide-line print:block", view !== "claims" && "hidden")}>
           {panels.map((item, index) => (

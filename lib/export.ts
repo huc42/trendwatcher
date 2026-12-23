@@ -1,5 +1,5 @@
 import { EVIDENCE_TYPE_LABELS, PRIORITY_META, SCORE_LABELS, SCORE_WEIGHTS, fmtDate, priorityOf, trendEvidence, trendObservations, trendScore, EVIDENCE_META } from "./analytics";
-import { evidenceSummary, publicSourceUrl } from "./report";
+import { effectQualifiers, evidenceSummary, publicSourceUrl, sourceDateLabel } from "./report";
 import { FINDING_LABELS, type CampaignConcept, type Research, type ScoreKey, type Trend } from "./types";
 
 // Search content and model text are untrusted in downloaded Markdown too.
@@ -40,15 +40,23 @@ export function campaignBrief(r: Research, t: Trend, c: CampaignConcept): string
 
 export function researchToMarkdown(r: Research): string {
   const { claims, quoted, angles, label } = evidenceSummary(r);
+  const effectReview = r.evidence?.effectReview;
   const lines: string[] = [
     `# ${plain(r.title)}`,
     r.mode === "demo" ? "> **ДЕМОНСТРАЦИОННОЕ ИССЛЕДОВАНИЕ.** Все публикации синтетические.\n" : "",
     ...bullets([["Бренд", r.input.brand], ["Рынок", r.input.market], ["География", r.input.geography],
       ["Период", `${r.input.periodDays} дней`], ["Вопрос", r.input.question], ["Дата", fmtDate(r.createdAt)], ["Модель", r.model ?? ""]]),
     `\n## Краткий вывод\n${plain(r.executiveSummary)}`,
+    ...(effectReview ? [
+      "\n## Измерения эффекта",
+      `Окно исследования · ${fmtDate(effectReview.from)} — ${fmtDate(effectReview.to)}.`,
+      ...(effectReview.measurements.length ? effectReview.measurements.map((item) =>
+        `- **${plain(item.result)}** · ${plain(item.metric)} · ${plain(item.stage)} · ${plain(item.geography)}. ${effectQualifiers(item)}. Период наблюдения · ${plain(item.period ?? "не указан в цитате")}. ${references(r, [item.sourceId])}`)
+        : ["В доступных фрагментах не найдено измерений с указанными операцией, регионом и числовым результатом."]),
+    ] : []),
     ...(r.evidence ? [
       "\n## Выводы и доказательства",
-      `${label}. С цитатами ${quoted} из ${r.sources.length} публикаций. Охвачено ракурсов ${angles} из ${r.searchQueries.length}.`,
+      `${label}. Публикации с цитатами · ${quoted} из ${r.sources.length}. Запросы с цитатами · ${angles} из ${r.searchQueries.length}.`,
       "Сверьте контекст, регион и период с публикацией. Цитаты получены из поисковых фрагментов.",
       ...claims.map((f) => `- **${FINDING_LABELS[f.kind]}** · ${plain(f.statement)} ${references(r, f.sourceIds)}`),
       ...r.evidence.contradictions.map((c) => `- **Возможное противоречие** · ${plain(c.issue)} ${references(r, c.sourceIds)}`),
@@ -86,7 +94,7 @@ export function researchToMarkdown(r: Research): string {
   if (r.sources.length) lines.push("\n## Все публикации");
   for (const s of r.sources) {
     lines.push(`\n### ${references(r, [s.id])} · ${plain(s.title)}`,
-      [s.sourceName, fmtDate(s.publishedAt), s.geography || "регион не указан", EVIDENCE_TYPE_LABELS[s.evidenceType]].map(plain).join(" · "));
+      [s.sourceName, sourceDateLabel(s), s.geography || "регион не указан", EVIDENCE_TYPE_LABELS[s.evidenceType]].map(plain).join(" · "));
     if (s.evidenceQuote) lines.push(`\n> ${plain(s.evidenceQuote)}`);
     else if (r.evidence) lines.push("\nБез подтверждающей цитаты.");
   }

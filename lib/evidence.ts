@@ -59,6 +59,10 @@ const proposedEvidence = z.object({
   contradictions: z.array(contradiction.nullable().catch(null)).max(8).optional(),
 });
 
+export function isEvidenceGap(issue: string) {
+  return /^(?:отсутствие (?:измерен|данных|оцен|доказательств)|нет (?:измерен|данных|оцен|доказательств)|недостаточно (?:данных|доказательств)|no (?:measurements?|data|evidence)\b|lack of (?:measurements?|data|evidence)\b)/iu.test(issue.trim());
+}
+
 export function verifyEvidence(raw: unknown, sources: Source[], observations: Observation[]): ResearchEvidence {
   const proposed = proposedEvidence.safeParse(raw).data;
   const byId = new Map(sources.map((source) => [source.id, source]));
@@ -75,7 +79,7 @@ export function verifyEvidence(raw: unknown, sources: Source[], observations: Ob
   const contradictions: ResearchEvidence["contradictions"] = [];
   const pairKeys = new Set<string>();
   for (const item of proposed?.contradictions ?? []) {
-    if (!item) continue;
+    if (!item || isEvidenceGap(item.issue)) continue;
     const [left, right] = item.sourceIds.map((id) => byId.get(id));
     if (!left?.evidenceQuote || !right?.evidenceQuote || left.evidenceQuote === right.evidenceQuote || left.id === right.id) continue;
     const pair = [left.id, right.id].sort().join(":");

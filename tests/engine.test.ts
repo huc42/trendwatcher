@@ -169,6 +169,19 @@ test("A free-form question flows through planning and analysis without a default
   assert.ok(ResearchSchema.safeParse(report).success);
 });
 
+test("A request for measured outcomes reports the evidence gap after a successful search", async () => {
+  mode = "noTrends";
+  const task = { ...input, question: "Где измерили эффект новых решений для городской мобильности?" };
+  const report = await runResearch(task, () => {}, undefined, {
+    queries: [{ angle: "Мобильность", query: "q" }], asOf: new Date().toISOString().slice(0, 10),
+  });
+  assert.ok(report.sources.some((source) => source.evidenceQuote));
+  assert.deepEqual(report.evidence?.effectReview?.measurements, []);
+  assert.match(report.executiveSummary, /не найдено измерений эффекта/);
+  assert.ok(ResearchSchema.safeParse(report).success);
+  assert.ok(prompts.some((prompt) => prompt.includes("В effects верни")));
+});
+
 test("Two different requests produce independent research ids and inputs", async () => {
   mode = "ok";
   const a = await runResearch(input, () => {});
