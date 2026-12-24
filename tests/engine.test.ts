@@ -8,7 +8,7 @@ import { POST as postCampaign } from "../app/api/campaign/route";
 import { POST as postResearch } from "../app/api/research/route";
 import { GET as getStatus } from "../app/api/status/route";
 import { callJson } from "../lib/llm";
-import { runResearch } from "../lib/engine";
+import { planQueries, runResearch } from "../lib/engine";
 import { researchKpis, trendEvidence } from "../lib/analytics";
 import { acquireResearch, corsHeaders } from "../lib/guard";
 import { ResearchSchema, type ResearchEvent, type ResearchInput } from "../lib/types";
@@ -170,6 +170,28 @@ test("A free-form question flows through planning and analysis without a default
   assert.ok(ResearchSchema.safeParse(report).success);
 });
 
+test("Search planning removes word-order duplicates and preserves distinct local queries and operators", async (t) => {
+  const queries = [
+    { angle: "Спрос", query: "Norge  elbil hurtiglading 2026" },
+    { angle: "Повтор", query: "2026 Hurtiglading elbil Norge?" },
+    { angle: "Регион", query: "Norge elbil hurtiglading 2026 fylker" },
+    { angle: "Мощность", query: "ladestasjoner effekt kapasitetsbegrensninger Norge" },
+    { angle: "Первичный документ", query: "site:ssb.no elbil lading Norge" },
+    { angle: "Отчёт оператора", query: "site:nve.no elbil lading Norge" },
+  ];
+  const mock = t.mock.method(globalThis, "fetch", async () => chat({ queries }));
+  const task = { ...input, brand: "", geography: "Норвегия", question: "Где в Норвегии растёт сеть зарядок?" };
+  const plan = await planQueries(task, {}, "2026-12-23");
+  assert.deepEqual(plan, queries.filter((q) => q.angle !== "Повтор"));
+  assert.equal(mock.mock.callCount(), 1);
+  const trade = [
+    { angle: "Экспорт Норвегии", query: "electric vehicle trade from Norway to Sweden" },
+    { angle: "Экспорт Швеции", query: "electric vehicle trade from Sweden to Norway" },
+  ];
+  mock.mock.mockImplementation(async () => chat({ queries: trade }));
+  assert.deepEqual(await planQueries(task, {}, "2026-12-23"), trade);
+});
+
 test("A request for measured outcomes reports the evidence gap after a successful search", async () => {
   const task = { ...input, question: "Где измерили эффект новых решений для городской мобильности?" };
   const report = await runResearch(task, () => {}, undefined, {
@@ -207,7 +229,8 @@ test("An explicitly dated older page survives as context but cannot support curr
   });
   assert.equal(extractCalls, 1);
   const older = report.sources.find((source) => source.publishedOnPage === "2020-03-03");
-  assert.ok(older?.excerpt?.includes(" … "));
+  assert.ok(older);
+  assert.ok(older.excerpt?.includes(" … "));
   assert.ok(report.sources.some((source) => !source.publishedOnPage));
   assert.ok(!report.evidence?.findings.some((f) => f.sourceIds.includes(older.id)));
   assert.ok(report.limitations.some((limit) => limit.includes("1 из 3")));
