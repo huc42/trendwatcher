@@ -25,7 +25,7 @@ export function ResearchHeader({ research }: { research: Research }) {
       {research.mode === "demo" && <DemoBanner />}
       {research.reviewedExample && (
         <p className="mb-4 rounded-lg border border-accent/30 bg-accent-soft p-3 text-sm text-accent-ink">
-          Сохранённый пример на реальных данных от {fmtDate(research.createdAt)}. Дата сверки источников и выводов · {fmtDate(research.reviewedExample.reviewedAt)}
+          Сохранённый пример на реальных данных · {fmtDate(research.createdAt)} · дата сверки источников и выводов {fmtDate(research.reviewedExample.reviewedAt)}
         </p>
       )}
       {store.temporary(research.id) && <p role="alert" className="mb-4 rounded-lg bg-amber-soft p-3 text-sm text-amber">В браузере нет места или отключено хранение. Отчёт доступен до обновления страницы. Скачайте его в Markdown или PDF.</p>}
