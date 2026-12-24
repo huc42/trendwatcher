@@ -1,28 +1,31 @@
 "use client";
-import { researchHref } from "@/lib/routes";
-import { STATUS_TEXT, apiUrl, fetchStatus, type ServiceStatus } from "@/lib/api";
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { hrtechExampleHref, researchHref } from "@/lib/routes";
+import { findResearchExample } from "@/lib/research-example";
+import { HAS_BACKEND, STATUS_TEXT, apiUrl, fetchStatus, liveHeaders, type ServiceStatus } from "@/lib/api";
+import { LiveAccess } from "@/components/LiveAccess";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, CircleDashed, FlaskConical, Loader2, Play, Sparkles, X } from "lucide-react";
-import { Button, Card, Field, Segmented, inputCls } from "@/components/ui";
+import { Button, Card, Field, LinkButton, PageSkeleton, Segmented, inputCls } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { buildDemoResearch, DEMO_INPUT } from "@/lib/demo";
+import { buildDemoResearch } from "@/lib/demo";
 import { store } from "@/lib/store";
-import { PERIODS, ResearchInputSchema, type ResearchEvent, type StageId } from "@/lib/types";
+import { PERIODS, ResearchInputSchema, ResearchSchema, type ResearchEvent, type StageId } from "@/lib/types";
 
-const PRESETS: { name: string; market: string; brand: string; questions: string[] }[] = [
-  { name: "Pet Care", market: "Корма для домашних животных (собаки)", brand: "Pedigree", questions: [DEMO_INPUT.question, "Как меняются ожидания владельцев к составу и пользе кормов для собак?"] },
-  { name: "Beauty & Cosmetics", market: "Уходовая косметика для лица", brand: "", questions: ["Какие изменения в ритуалах ухода за кожей бренд может использовать в продукте и коммуникации?", "Как потребители реагируют на «клинические» claims в масс-маркете?"] },
-  { name: "Food & Beverage", market: "Функциональные напитки", brand: "", questions: ["Какие сдвиги в потреблении функциональных напитков открывают новые продуктовые ниши?", "Как меняется отношение к сахару и подсластителям у молодой аудитории?"] },
-  { name: "Fashion", market: "Повседневная одежда и спортивный стиль", brand: "", questions: ["Как ресейл и вторичный рынок меняют покупательское поведение в одежде?", "Какие культурные тренды влияют на выбор спортивной одежды?"] },
-  { name: "Consumer Electronics", market: "Носимые устройства и умные часы", brand: "", questions: ["Какие сценарии использования носимых устройств растут быстрее всего?", "Как потребители воспринимают AI-функции в гаджетах?"] },
-  { name: "FinTech", market: "Мобильный банкинг и цифровые финансы", brand: "", questions: ["Как меняется отношение молодёжи к накоплениям и инвестициям?", "Какие ожидания к финансовым приложениям формируются у пользователей?"] },
-  { name: "E-commerce", market: "Онлайн-ритейл и маркетплейсы", brand: "", questions: ["Как social commerce меняет путь покупателя?", "Какие ожидания к доставке и возвратам становятся нормой?"] },
+const PRESETS: { name: string; market: string; questions: string[] }[] = [
+  { name: "Pet Care", market: "Корма для домашних животных (собаки)", questions: ["Какие изменения в выборе кормов открывают новые возможности для бренда?", "Как меняются ожидания владельцев к составу и пользе кормов для собак?"] },
+  { name: "Beauty & Cosmetics", market: "Уходовая косметика для лица", questions: ["Какие изменения в ритуалах ухода за кожей бренд может использовать в продукте и коммуникации?", "Как потребители реагируют на «клинические» claims в масс-маркете?"] },
+  { name: "Food & Beverage", market: "Функциональные напитки", questions: ["Какие сдвиги в потреблении функциональных напитков открывают новые продуктовые ниши?", "Как меняется отношение к сахару и подсластителям у молодой аудитории?"] },
+  { name: "Fashion", market: "Повседневная одежда и спортивный стиль", questions: ["Как ресейл и вторичный рынок меняют покупательское поведение в одежде?", "Какие культурные тренды влияют на выбор спортивной одежды?"] },
+  { name: "Consumer Electronics", market: "Носимые устройства и умные часы", questions: ["Какие сценарии использования носимых устройств растут быстрее всего?", "Как потребители воспринимают AI-функции в гаджетах?"] },
+  { name: "FinTech", market: "Мобильный банкинг и цифровые финансы", questions: ["Как меняется отношение молодёжи к накоплениям и инвестициям?", "Какие ожидания к финансовым приложениям формируются у пользователей?"] },
+  { name: "E-commerce", market: "Онлайн-ритейл и маркетплейсы", questions: ["Как social commerce меняет путь покупателя?", "Какие ожидания к доставке и возвратам становятся нормой?"] },
 ];
 
 const STAGES: { id: StageId; label: string; hint: string }[] = [
-  { id: "plan", label: "Поисковая стратегия", hint: "6 ракурсов: поведение, инновации, коммуникации, исследования, конкуренты, культура" },
-  { id: "search", label: "Сбор публикаций", hint: "Веб-поиск; принимаются только URL из фактических результатов" },
+  { id: "plan", label: "Поисковая стратегия", hint: "До шести запросов с учётом задачи, рынка и географии" },
+  { id: "search", label: "Сбор публикаций", hint: "Ссылки только из результатов веб-поиска" },
+  { id: "extract", label: "Извлечение и классификация", hint: "Фрагменты и дословные цитаты доступных публикаций" },
   { id: "cluster", label: "Кластеризация и перепечатки", hint: "Публикации → независимые наблюдения → тренды" },
   { id: "score", label: "Проверка доказательств и скоринг", hint: "5 компонентов, итог рассчитывается программно" },
   { id: "creative", label: "Гипотезы и кампании", hint: "Продуктовая гипотеза и концепция кампании для каждого тренда" },
@@ -30,18 +33,42 @@ const STAGES: { id: StageId; label: string; hint: string }[] = [
 ];
 
 type StageState = Record<StageId, { status: "idle" | "running" | "done" | "error"; detail?: string }>;
-const initialStages = (): StageState => ({ plan: { status: "idle" }, search: { status: "idle" }, cluster: { status: "idle" }, score: { status: "idle" }, creative: { status: "idle" }, report: { status: "idle" } });
+const initialStages = (): StageState => ({ plan: { status: "idle" }, search: { status: "idle" }, extract: { status: "idle" }, cluster: { status: "idle" }, score: { status: "idle" }, creative: { status: "idle" }, report: { status: "idle" } });
 
 export default function ResearchStudio() {
+  return <Suspense fallback={<PageSkeleton />}><StudioForm /></Suspense>;
+}
+
+const blankInput = { market: "", brand: "", brandDescription: "", geography: "", periodDays: 180 as (typeof PERIODS)[number], question: "", audience: "" };
+
+function StudioForm() {
+  const from = useSearchParams().get("from");
   const router = useRouter();
-  const [form, setForm] = useState({ market: "", brand: "", brandDescription: "", geography: "США", periodDays: 180 as (typeof PERIODS)[number], question: "", audience: "" });
+  const [form, setForm] = useState(blankInput);
   const [preset, setPreset] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
   const [stages, setStages] = useState<StageState>(initialStages);
   const [failure, setFailure] = useState<{ code: string; message: string } | null>(null);
   const [status, setStatus] = useState<ServiceStatus | null>(null);
+  const [code, setCode] = useState("");
+  const protectedLive = status?.accessRequired || failure?.code === "ACCESS_REQUIRED";
   const abortRef = useRef<AbortController | null>(null);
+
+  const [revision, setRevision] = useState<"ready" | "example" | "missing" | null>(null);
+  useEffect(() => {
+    const example = from ? findResearchExample(from) : null;
+    const previous = example ?? (from ? store.get(from) : null);
+    setForm(previous?.input ?? blankInput);
+    setPreset(null);
+    setRevision(!from ? null : example ? "example" : previous ? "ready" : "missing");
+  }, [from]);
+
+  const activity = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if ((running || failure) && window.matchMedia("(max-width: 1023px)").matches)
+      activity.current?.scrollIntoView({ block: "nearest" });
+  }, [running, failure]);
 
   const refreshStatus = () => fetchStatus().then(setStatus);
   useEffect(() => {
@@ -49,11 +76,14 @@ export default function ResearchStudio() {
   }, []);
 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
-  const questions = PRESETS.find((p) => p.name === preset)?.questions ?? PRESETS[0].questions;
+  const questions = PRESETS.find((p) => p.name === preset)?.questions ?? [
+    "Какие проблемы пользователей подтверждают независимые исследования?",
+    "Какие продуктовые инновации набирают популярность в этой категории?",
+  ];
 
   function applyPreset(p: (typeof PRESETS)[number]) {
     setPreset(p.name);
-    setForm((f) => ({ ...f, market: p.market, brand: p.brand || f.brand, question: "" }));
+    setForm((f) => ({ ...f, market: p.market }));
   }
 
   function runDemo() {
@@ -71,27 +101,30 @@ export default function ResearchStudio() {
     }
     setErrors([]);
     if (running) return; // no double submit
-    if (status && !status.available && status.reason) {
-      setFailure({ code: status.reason.toUpperCase(), message: STATUS_TEXT[status.reason] + ". Демо-исследование доступно отдельной кнопкой." });
-      refreshStatus();
+    if (!HAS_BACKEND) {
+      setFailure({ code: "NO_BACKEND", message: STATUS_TEXT.no_backend });
       return;
     }
     setRunning(true);
     setStages(initialStages());
     const ac = new AbortController();
     abortRef.current = ac;
+    const deadline = AbortSignal.timeout(285_000);
     try {
-      const res = await fetch(apiUrl("/api/research"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(parsed.data), signal: ac.signal });
+      const res = await fetch(apiUrl("/api/research"), { method: "POST", redirect: "error", headers: liveHeaders(code), body: JSON.stringify(parsed.data), signal: AbortSignal.any([ac.signal, deadline]) });
       if (!res.ok || !res.body) {
         const e = await res.json().catch(() => ({ code: "HTTP", message: `Сервер исследований вернул ошибку (${res.status}).` }));
         setFailure(e);
         refreshStatus();
         return;
       }
+      if (!res.headers.get("content-type")?.startsWith("application/x-ndjson")) {
+        setFailure({ code: "STREAM", message: "Сервер исследований вернул ответ в неизвестном формате." });
+        return;
+      }
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";
-      let finished = false;
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -104,26 +137,37 @@ export default function ResearchStudio() {
           if (ev.type === "ping") continue;
           if (ev.type === "stage") setStages((s) => ({ ...s, [ev.stage]: { status: ev.status, detail: ev.detail } }));
           else if (ev.type === "error") {
-            finished = true;
             setStages((s) => {
               const n = { ...s };
               (Object.keys(n) as StageId[]).forEach((k) => n[k].status === "running" && (n[k] = { ...n[k], status: "error" }));
               return n;
             });
             setFailure({ code: ev.code, message: ev.message });
+            refreshStatus();
+            return;
           } else if (ev.type === "result") {
-            finished = true;
-            setStages((st) => ({ ...st, report: { status: "done", detail: "Отчёт сохранён в истории" } }));
-            store.save(ev.research);
-            router.push(researchHref(ev.research.id));
+            const report = ResearchSchema.safeParse(ev.research);
+            if (!report.success || report.data.mode !== "live") {
+              setFailure({ code: "STREAM", message: "Сервер не вернул корректный отчёт по реальным источникам." });
+              return;
+            }
+            const saved = store.save(report.data);
+            setStages((st) => ({ ...st, report: { status: "done", detail: saved ? "Отчёт сохранён в истории" : "Отчёт доступен до обновления страницы" } }));
+            router.push(researchHref(report.data.id));
+            refreshStatus();
+            return;
           }
         }
       }
-      if (!finished) setFailure({ code: "STREAM", message: "Соединение прервано до завершения исследования." });
+      setFailure({ code: "STREAM", message: "Соединение прервано до завершения исследования." });
     } catch (e) {
-      if ((e as Error).name === "AbortError") setFailure({ code: "CANCELLED", message: "Исследование отменено. Параметры формы сохранены — можно запустить снова." });
+      if (deadline.aborted) setFailure({ code: "TIMEOUT", message: "Сервер не завершил исследование вовремя. Сузьте вопрос и повторите запуск." });
+      else if (ac.signal.aborted) setFailure({ code: "CANCELLED", message: "Исследование отменено. Параметры формы сохранены — можно запустить снова." });
+      else if (e instanceof SyntaxError) setFailure({ code: "STREAM", message: "Получен некорректный ответ сервера исследований." });
       else setFailure({ code: "NETWORK", message: "Соединение с сервером исследований прервано. Параметры формы сохранены — повторите запуск." });
     } finally {
+      ac.abort();
+      abortRef.current = null;
       setRunning(false);
     }
   }
@@ -135,8 +179,9 @@ export default function ResearchStudio() {
       <header className="mb-8 flex animate-fade-up flex-wrap items-end justify-between gap-4">
         <div>
           <div className="mb-2 eyebrow text-accent">Research Studio</div>
-          <h1 className="font-serif text-3xl font-semibold ">Новое исследование рынка</h1>
-          <p className="mt-2 max-w-2xl text-base text-ink-3 sm:text-md">Опишите рынок, бренд и вопрос — Trendwatcher соберёт публикации, отделит независимые наблюдения от перепечаток и превратит тренды в продуктовые гипотезы и кампании.</p>
+          <h1 className="font-serif text-3xl font-semibold ">Новое исследование</h1>
+          <p className="mt-2 max-w-2xl text-base text-ink-3 sm:text-md">Задайте вопрос своими словами. Чтобы сузить поиск, укажите рынок, географию и период. Бренд можно пропустить.</p>
+          <LinkButton href={hrtechExampleHref} size="sm" className="mt-3">Открыть проверенный пример HRTech</LinkButton>
         </div>
         <div role="status" className={cn("flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-xs", status?.available ? "border-accent/30 bg-accent-soft text-accent-ink" : status ? "border-amber/30 bg-amber-soft text-amber" : "border-line-2 bg-surface text-ink-3")}>
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", status === null ? "bg-ink-4" : status.available ? "bg-accent" : "bg-amber")} />
@@ -144,7 +189,7 @@ export default function ResearchStudio() {
             {status === null
               ? "Проверка сервиса исследований…"
               : status.available
-                ? `Реальный поиск доступен · ${status.provider}${status.limits ? ` · лимит ${status.limits.researchPerHour}/час` : ""}`
+                ? `Провайдеры настроены · ${status.provider}${status.limits ? ` · лимит ${status.limits.researchPerHour}/час` : ""}`
                 : STATUS_TEXT[status.reason ?? "unreachable"]}
           </span>
         </div>
@@ -152,58 +197,57 @@ export default function ResearchStudio() {
 
       <div className="grid gap-6 lg:grid-cols-[1fr_340px] [&>*]:min-w-0">
         <Card className="p-5 sm:p-6">
-          <div className="mb-6">
-            <div className="mb-2 text-sm font-medium text-ink-2">Пресеты категорий</div>
-            <div className="no-scrollbar -mx-6 flex gap-2 overflow-x-auto px-6 sm:mx-0 sm:flex-wrap sm:px-0">
-              {PRESETS.map((p) => (
-                <button key={p.name} type="button" aria-pressed={preset === p.name} onClick={() => applyPreset(p)} className={cn("pressable rounded-full border px-3 py-1 text-sm", preset === p.name ? "border-ink bg-ink text-white" : "border-line-2 bg-surface text-ink-2 hover:border-ink-4")}>
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Field label="Рынок или продуктовая категория">
-              <input className={inputCls} value={form.market} onChange={(e) => set("market", e.target.value)} placeholder="Напр.: корма для собак" />
+          <fieldset disabled={running} className="min-w-0 space-y-5">
+            {revision && (
+              <p role="status" className="rounded-lg bg-paper p-3 text-sm text-ink-2">
+                {revision === "example" ? "Параметры взяты из проверенного примера. Ты можешь изменить вопрос, географию и период."
+                  : revision === "ready" ? "Параметры взяты из истории. При запуске вы получите новый отчёт, исходный сохранится."
+                  : "Исходное исследование недоступно в этом браузере."}
+              </p>
+            )}
+            <Field label="Исследовательский вопрос">
+              <textarea required maxLength={1000} className={cn(inputCls, "min-h-[110px] resize-y text-md")} value={form.question} onChange={(e) => set("question", e.target.value)} placeholder="Какие этапы найма уже автоматизируют AI-агенты в Европе? Где измерили эффект?" />
             </Field>
-            <Field label="Бренд">
-              <input className={inputCls} value={form.brand} onChange={(e) => set("brand", e.target.value)} placeholder="Напр.: Pedigree" />
-            </Field>
-            <div className="sm:col-span-2">
-              <Field label="Описание бренда или позиционирование" optional>
-                <textarea className={cn(inputCls, "min-h-[64px] resize-y")} value={form.brandDescription} onChange={(e) => set("brandDescription", e.target.value)} placeholder="Массовый бренд, доступная цена, фокус на…" />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Рынок или индустрия" optional>
+                <input maxLength={200} className={inputCls} value={form.market} onChange={(e) => { setPreset(null); set("market", e.target.value); }} placeholder="HRTech, розница, энергетика" />
+              </Field>
+              <Field label="География" optional>
+                <input maxLength={120} className={inputCls} value={form.geography} onChange={(e) => set("geography", e.target.value)} placeholder="Регион, страна или город" />
+              </Field>
+              <Field label="Бренд" optional>
+                <input maxLength={120} className={inputCls} value={form.brand} onChange={(e) => set("brand", e.target.value)} placeholder="Название компании или продукта" />
+              </Field>
+              <Field label="Период" group>
+                <Segmented label="Период исследования" className="[&>button]:px-1" value={form.periodDays} onChange={(v) => set("periodDays", v)}
+                  options={PERIODS.map((p) => ({ value: p, label: `${p} дн.` }))} />
               </Field>
             </div>
-            <Field label="География исследования">
-              <input className={inputCls} value={form.geography} onChange={(e) => set("geography", e.target.value)} placeholder="США, Россия, Европа…" />
-            </Field>
-            <Field label="Период" group>
-              <Segmented
-                label="Период исследования"
-                value={form.periodDays}
-                onChange={(v) => set("periodDays", v)}
-                options={PERIODS.map((p) => ({ value: p, label: `${p} дн.` }))}
-              />
-            </Field>
-            <div className="sm:col-span-2">
-              <Field label="Исследовательский вопрос">
-                <textarea className={cn(inputCls, "min-h-[84px] resize-y")} value={form.question} onChange={(e) => set("question", e.target.value)} placeholder="Какие изменения потребительского поведения бренд может использовать…" />
-              </Field>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {questions.map((q) => (
-                  <button key={q} type="button" onClick={() => set("question", q)} className="pressable rounded-md border border-dashed border-line-2 px-2 py-1 text-left text-xs text-ink-3 hover:border-accent hover:bg-accent-soft/40 hover:text-accent-ink">
-                    {q}
+            <details className="rounded-lg border border-line open:bg-paper/40" open={Boolean(revision && (form.brandDescription || form.audience)) || undefined}>
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Аудитория и контекст</summary>
+              <div className="space-y-4 px-4 pb-4">
+                <Field label="Целевая аудитория" optional>
+                  <input maxLength={500} className={inputCls} value={form.audience} onChange={(e) => set("audience", e.target.value)} placeholder="Например, рекрутеры в крупных компаниях" />
+                </Field>
+                <Field label="Позиционирование бренда" optional>
+                  <textarea maxLength={1000} className={cn(inputCls, "min-h-[64px] resize-y")} value={form.brandDescription} onChange={(e) => set("brandDescription", e.target.value)} placeholder="Что важно учесть при анализе бренда" />
+                </Field>
+              </div>
+            </details>
+            <details className="rounded-lg border border-line">
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Примеры рынков и вопросов</summary>
+              <div className="flex flex-wrap gap-2 px-4 pb-4">
+                {PRESETS.map((p) => (
+                  <button key={p.name} type="button" aria-pressed={preset === p.name} onClick={() => applyPreset(p)} className={cn("pressable rounded-full border px-3 py-1 text-sm", preset === p.name ? "border-ink bg-ink text-white" : "border-line-2 bg-surface text-ink-2 hover:border-ink-4")}>
+                    {p.name}
                   </button>
                 ))}
+                {questions.map((q) => (
+                  <button key={q} type="button" onClick={() => set("question", q)} className="w-full rounded-md border border-dashed border-line-2 px-3 py-2 text-left text-sm text-ink-3 hover:bg-accent-soft">{q}</button>
+                ))}
               </div>
-            </div>
-            <div className="sm:col-span-2">
-              <Field label="Целевая аудитория бренда" optional>
-                <input className={inputCls} value={form.audience} onChange={(e) => set("audience", e.target.value)} placeholder="Напр.: семьи с собаками, покупающие в масс-ритейле" />
-              </Field>
-            </div>
-          </div>
+            </details>
+          </fieldset>
 
           {errors.length > 0 && (
             <div role="alert" className="mt-5 animate-fade-in rounded-lg border border-rose/30 bg-rose-soft px-4 py-3 text-sm text-rose">
@@ -211,8 +255,9 @@ export default function ResearchStudio() {
             </div>
           )}
 
+          {protectedLive && <LiveAccess value={code} onChange={setCode} />}
           <div className="mt-6 grid gap-2 border-t border-line pt-5 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
-            <Button variant="primary" size="lg" onClick={run} loading={running}>
+            <Button variant="primary" size="lg" onClick={run} loading={running} disabled={status?.reason === "live_disabled" || (!!protectedLive && !code.trim())}>
               {!running && <Play className="h-4 w-4" />} Запустить исследование
             </Button>
             {running ? (
@@ -221,19 +266,19 @@ export default function ResearchStudio() {
               </Button>
             ) : (
               <Button variant="secondary" size="lg" onClick={runDemo}>
-                <FlaskConical className="h-4 w-4" /> Демо-исследование без API
+                <FlaskConical className="h-4 w-4" /> Синтетическое демо
               </Button>
             )}
           </div>
         </Card>
 
-        <div className="space-y-4">
+        <div ref={activity} className="scroll-mt-20 space-y-4">
           {failure && (
             <Card role="alert" className="animate-scale-in border-rose/30 p-5">
               <div className="flex items-start gap-3">
                 <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose" />
                 <div>
-                  <div className="font-medium text-ink">{["NO_API_KEY", "NOT_CONFIGURED", "UNREACHABLE", "NO_BACKEND"].includes(failure.code) ? "Реальный поиск недоступен" : failure.code === "NO_RESULTS" ? "Ничего не найдено" : ["RATE_LIMIT", "BUDGET", "BUSY", "QUOTA", "BUDGET_EXHAUSTED"].includes(failure.code) ? "Достигнут лимит" : failure.code === "CANCELLED" ? "Исследование отменено" : "Исследование не завершено"}</div>
+                  <div className="font-medium text-ink">{["NO_API_KEY", "LLM_CONFIG", "NOT_CONFIGURED", "UNREACHABLE", "NO_BACKEND"].includes(failure.code) ? "Реальный поиск недоступен" : failure.code === "NO_RESULTS" ? "Ничего не найдено" : ["RATE_LIMIT", "BUDGET", "BUSY", "QUOTA", "BUDGET_EXHAUSTED"].includes(failure.code) ? "Достигнут лимит" : failure.code === "CANCELLED" ? "Исследование отменено" : "Исследование не завершено"}</div>
                   <p className="mt-1 text-sm text-ink-3">{failure.message}</p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button size="sm" onClick={runDemo}><FlaskConical className="h-3.5 w-3.5" /> Открыть демо (синтетические данные)</Button>
@@ -245,7 +290,7 @@ export default function ResearchStudio() {
           )}
           {showProgress ? (
             <Card className="p-5">
-              <div className="mb-4 flex items-center gap-2 text-base font-medium"><Sparkles className="h-4 w-4 text-accent" /> Ход исследования</div>
+              <div className="mb-4 flex flex-wrap items-center gap-2 text-base font-medium"><Sparkles className="h-4 w-4 text-accent" /> Ход исследования <span className="ml-auto text-sm tabular text-ink-3">{Object.values(stages).filter((s) => s.status === "done").length} / {STAGES.length}</span></div>
               <ol className="space-y-4" aria-live="polite">
                 {STAGES.map((s) => {
                   const st = stages[s.id];
@@ -262,7 +307,7 @@ export default function ResearchStudio() {
                   );
                 })}
               </ol>
-              {running && <p className="mt-4 border-t border-line pt-3 text-xs text-ink-4">Реальный поиск и анализ занимают 1–3 минуты. Этапы отмечаются только по факту их выполнения на сервере; не закрывайте вкладку.</p>}
+              {running && <p className="mt-4 border-t border-line pt-3 text-xs text-ink-4">Этапы обновляются по мере выполнения. Оставьте вкладку открытой, пока формируется отчёт.</p>}
             </Card>
           ) : (
             <Card className="p-5">

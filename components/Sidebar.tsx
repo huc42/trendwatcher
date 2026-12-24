@@ -1,4 +1,5 @@
 "use client";
+import { researchTopic } from "@/lib/types";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
@@ -68,7 +69,7 @@ function Nav() {
                     className={cn("flex items-center gap-1.5 truncate rounded-md px-2.5 py-1 text-sm transition-colors duration-fast hover:bg-paper-2", currentId === r.id ? "text-ink" : "text-ink-3")}
                   >
                     {r.mode === "demo" && <span className="rounded bg-amber-soft px-1 text-micro font-semibold text-amber">ДЕМО</span>}
-                    <span className="truncate">{r.input.brand} · {r.input.geography}</span>
+                    <span className="truncate">{[r.input.brand || researchTopic(r.input), r.input.geography].filter(Boolean).join(" · ")}</span>
                   </Link>
                 </li>
               ))}
@@ -79,7 +80,7 @@ function Nav() {
       </aside>
 
       {/* Mobile header */}
-      <header className="fixed inset-x-0 top-0 z-30 flex h-[var(--header-h)] items-center justify-between border-b border-line bg-paper/85 px-4 backdrop-blur-md lg:hidden">
+      <header className="no-print fixed inset-x-0 top-0 z-30 flex h-[var(--header-h)] items-center justify-between border-b border-line bg-paper/85 px-4 backdrop-blur-md lg:hidden">
         <Logo />
         {path !== "/new" && (
           <Link href="/new" className="pressable inline-flex h-8 items-center gap-1.5 rounded-lg bg-ink px-3 text-sm font-medium text-white">
@@ -102,7 +103,7 @@ function Nav() {
                 <Link
                   href={href}
                   aria-current={active ? "page" : undefined}
-                  className={cn("pressable flex h-full flex-col items-center justify-center gap-1 text-micro", active ? "font-semibold text-ink" : "text-ink-4")}
+                  className={cn("pressable flex h-full flex-col items-center justify-center gap-1 text-[11px]", active ? "font-semibold text-ink" : "text-ink-4")}
                 >
                   <span className={cn("grid h-7 w-12 place-items-center rounded-full transition-colors duration-base ease-out", active ? "bg-accent-soft text-accent-ink" : "")}>
                     <Icon className="h-[18px] w-[18px]" strokeWidth={1.9} aria-hidden />

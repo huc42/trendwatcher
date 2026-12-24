@@ -1,0 +1,23 @@
+{
+  "dataset": "trendwatcher-increment-2-v1",
+  "startedAt": "2026-12-22T16:57:37.485Z",
+  "status": "blocked",
+  "providers": [
+    "tavily",
+    "exa"
+  ],
+  "cases": 8,
+  "statusWithoutCredentials": {
+    "tavilySearchPost": 401,
+    "exaSearchPost": 402,
+    "groqModelsGet": 401
+  },
+  "blockers": [
+    "Missing TAVILY_API_KEY",
+    "Missing EXA_API_KEY",
+    "Missing LLM_API_KEY"
+  ],
+  "smoke": [],
+  "runs": [],
+  "comparison": []
+}

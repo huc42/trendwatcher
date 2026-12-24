@@ -1,55 +1,106 @@
 import "server-only";
+import { z } from "zod";
 import { dedupeSources, trendSourceIds } from "./analytics";
-import { callJson, EngineError, LLM_MODEL, providerName, webSearch } from "./llm";
+import { callJson, EngineError, LLM_MODEL, providerName, type ModelUsage } from "./llm";
+import { configuredSearchProviders, searchWithFallback, type SearchAttempt, type SearchProvider } from "./search";
+import { quoteCandidates, UNTRUSTED_EVIDENCE } from "./evidence";
+import { asksAboutMeasuredEffect, measuredEffectSummary, reviewEffects } from "./effect";
+import { expandEffectSources } from "./effect-extraction";
 import { applyEnrichment, hitsToSources, sanitizeAnalysis, sanitizeCampaign, sanitizeCreative } from "./sanitize";
 import type { CampaignConcept, Research, ResearchEvent, ResearchInput, Source, Trend } from "./types";
 
-const today = () => new Date().toISOString().slice(0, 10);
-const since = (days: number) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+type ResearchOptions = {
+  providers?: readonly SearchProvider[];
+  queries?: Research["searchQueries"];
+  asOf?: string;
+  maxResults?: number;
+  searchRetries?: number;
+  researchOnly?: boolean;
+  onSearch?: (attempt: SearchAttempt) => void;
+  onUsage?: (usage: ModelUsage) => void;
+};
 
-function brief(input: ResearchInput) {
+type ModelContext = { signal?: AbortSignal; onUsage?: ResearchOptions["onUsage"] };
+
+const day = (date: Date) => date.toISOString().slice(0, 10);
+const startDate = (end: string, days: number) => day(new Date(Date.parse(end) - days * 864e5));
+
+function brief(input: ResearchInput, asOf = day(new Date()), forSearchPlan = false) {
   return [
-    `Рынок/категория: ${input.market}`,
-    `Бренд: ${input.brand}`,
+    input.market ? `Рынок/категория: ${input.market}` : "Определи предмет исследования из вопроса.",
+    input.brand ? `Бренд: ${input.brand}` : null,
     input.brandDescription ? `Позиционирование бренда: ${input.brandDescription}` : null,
-    `География: ${input.geography}`,
-    `Период: последние ${input.periodDays} дней (с ${since(input.periodDays)} по ${today()})`,
-    input.audience ? `Целевая аудитория бренда: ${input.audience}` : null,
+    input.geography ? `География: ${input.geography}` : "Используй географию из вопроса. Если её нет, не ограничивай поиск одной страной и указывай регион каждого наблюдения.",
+    forSearchPlan ? `Период публикаций фильтруется поисковым API отдельно. Ориентир для запроса: ${asOf.slice(0, 4)} год.` : `Период: последние ${input.periodDays} дней (с ${startDate(asOf, input.periodDays)} по ${asOf})`,
+    input.audience ? `Целевая аудитория: ${input.audience}` : null,
     `Исследовательский вопрос: ${input.question}`,
   ]
     .filter(Boolean)
     .join("\n");
 }
 
-const ANGLES = [
-  "Изменения потребительского поведения",
-  "Новые продукты и инновации",
-  "Изменения коммуникационных стратегий",
-  "Исследования рынка",
-  "Действия конкурентов",
-  "Социальные и культурные изменения",
-];
-
 /* ---------- Stage 1: search strategy ---------- */
-async function planQueries(input: ResearchInput) {
+function queryKey(query: string) {
+  const normalized = query.normalize("NFKC").toLowerCase().trim().replace(/\s+/gu, " ");
+  // Preserve order in filters, quoted phrases, and queries that express direction.
+  if (!/^[\p{L}\p{M}\p{N}\s,!?]+$/u.test(normalized)) return normalized;
+  const words = normalized.replace(/[,!?]/g, " ").split(/\s+/u).filter(Boolean);
+  if (words.some((word) => /^(?:from|to|via|between|versus|vs|из|в|через|между|против|fra|til|mellom|mot)$/u.test(word))) {
+    return normalized;
+  }
+  return words.sort().join(" ");
+}
+
+function localSearchLanguage(geography: string) {
+  if (/китай|china|中国|\bcn\b/iu.test(geography)) return "Для Китая первые 2 query пиши по-китайски (简体中文). Переведи на китайский термины предмета и используй разные ракурсы; общие слова: 中国, 市场, 统计, 企业. Английский и русский не считаются китайскими запросами. Остальные запросы могут быть на другом языке.";
+  if (/норвег|norway|norge/iu.test(geography)) return "Для Норвегии первые 2 query пиши по-норвежски (norsk bokmål). Переведи на норвежский термины предмета и используй разные ракурсы; общие слова: Norge, utvikling, statistikk, utfordringer. Английский не считается норвежским запросом. Остальные запросы могут быть на другом языке.";
+  if (/росси|russia/iu.test(geography)) return "Для России местный язык — русский. Напиши на нём минимум 2 запроса.";
+  return "Для неанглоязычного рынка напиши минимум 2 запроса на языке местных публикаций, а не на языке вопроса, если он отличается.";
+}
+
+function cleanSearchQuery(query: string) {
+  return query
+    .replace(/\b(20\d{2})[-./]\d{1,2}[-./]\d{1,2}\b/gu, "$1")
+    .replace(/\b(20\d{2})\s+\d{1,2}\s+\d{1,2}\b/gu, "$1")
+    .replace(/\b(20\d{2})\s+\d{1,2}\b/gu, "$1")
+    .replace(/\b(20\d{2})\.{2}\d{1,2}\b/gu, "$1")
+    .replace(/\b(20\d{2})\s*(?:\.\.|[–—-])\s*(20\d{2})\b/gu, "$1 $2")
+    .replace(/\b(20\d{2})(?:\s+\1)+\b/gu, "$1")
+    .replace(/(?:последние\s+\d+\s+дней|siste\s+\d+\s+dager)/giu, "")
+    .replace(/\.{2}\s*дата\s+сегодня/giu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+export async function planQueries(input: ResearchInput, context: ModelContext, asOf: string) {
   const value = await callJson(
     {
       instructions:
-        "Ты — исследователь рынка. Сформируй поисковую стратегию для веб-поиска. Запросы пиши на языке, на котором вероятнее всего публикуются источники по указанной географии (для США — на английском, для России — на русском). Запрос — 4–10 слов, как в поисковике, с названием категории и географии; бренд упоминай только в 1–2 запросах. Отвечай только JSON.",
-      input: `${brief(input)}
+        "Ты — исследователь рынка. Сформируй поисковую стратегию для веб-поиска. Для каждого ракурса выбирай термины отрасли и язык документов, которые ищешь. Запрос должен быть коротким, с названием категории и нужным географическим уточнением. При наличии бренда упоминай его только в 1–2 запросах. Если бренд не указан, исследуй рынок без привязки к компании. Во всех запросах учитывай исследовательский вопрос. Отвечай только JSON.",
+      input: `${brief(input, asOf, true)}
 
-Сформируй ровно 6 поисковых запросов, по одному на каждый ракурс: ${ANGLES.join("; ")}.
+Сформируй ровно 6 поисковых запросов с разными целями. Каждый должен искать отдельный показатель, сегмент, механизм изменения или тип документа по задаче. Не трать два запроса на перестановку слов или пересказ одной темы тем же поисковым языком.
+Для широкого поиска трендов возьми несколько разных процессов или сегментов рынка. Для узкого вопроса сохрани предмет и раздели способы его проверки. Адаптируй ракурсы к отрасли. Ищи фактические изменения спроса или внедрения, их динамику и альтернативное объяснение, где это уместно.
+Оставь минимум один запрос на первичный документ с наблюдениями, например статистический ряд, отчёт оператора, полевое исследование или данные закупок. Если вопрос об эффекте, отдельно ищи замер с метрикой, сравнением и сроком. Включи ракурс, который может обнаружить ограничения или опровергнуть ожидаемый тренд.
+${localSearchLanguage(input.geography)} Для других языков выбирай отдельный источник или ракурс. Не подменяй рынок соседней страной. Регуляторные документы, рекламные страницы и общие обзоры ищи только там, где они помогают ответить на вопрос.
+Фильтр дат применяется поисковым API отдельно. Используй в запросе год, когда он полезен. При отсутствии бренда ищи категорию и не придумывай названия брендов. Не выдумывай названия источников или компаний ради запроса.
 Формат: {"queries":[{"angle":"<ракурс на русском>","query":"<поисковый запрос>"}]}`,
       maxTokens: 1200,
+      ...context,
     },
     (raw) => {
-      const q = (raw as { queries?: { angle?: string; query?: string }[] })?.queries ?? [];
-      const out = q
-        .filter((x) => x?.query)
-        .slice(0, 6)
-        .map((x, i) => ({ angle: String(x.angle || ANGLES[i] || "Общий"), query: String(x.query) }));
-      if (!out.length) throw new EngineError("BAD_JSON", "Пустая поисковая стратегия.");
-      return out;
+      const { queries } = z.object({
+        queries: z.array(z.object({ angle: z.string().trim().min(1), query: z.string().trim().min(1) })).min(1).max(6),
+      }).parse(raw);
+      const seen = new Set<string>();
+      const distinct = queries.map(({ angle, query }) => ({ angle, query: cleanSearchQuery(query) })).filter(({ query }) => {
+        const key = queryKey(query);
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      if (!distinct.length) throw new EngineError("BAD_JSON", "Планировщик не вернул поисковых запросов.");
+      return distinct;
     },
   );
   return value;
@@ -58,91 +109,123 @@ async function planQueries(input: ResearchInput) {
 /* ---------- Stage 2: collection via search API (real URLs only) ---------- */
 const MAX_SOURCES = 24;
 
-async function enrich(input: ResearchInput, sources: Source[]) {
+async function enrich(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string) {
+  const measurementPriority = asksAboutMeasuredEffect(input.question)
+    ? " Предпочитай полезный для вопроса фрагмент с наблюдаемым числовым результатом. Выбирай по возможности фрагмент, где одновременно указаны операция, место и время измерения. Число участников или продуктов не является результатом."
+    : "";
   const out: Source[] = [];
   let irrelevant = 0;
+  let unprocessed = 0;
   for (let i = 0; i < sources.length; i += 8) {
     const chunk = sources.slice(i, i + 8);
-    const list = chunk.map((s) => `[${s.id}] ${s.title}\nURL: ${s.url}\nДата (из поиска): ${s.publishedAt ?? "неизвестна"}\nФрагмент: ${s.summary.slice(0, 380)}`).join("\n\n");
+    const list = JSON.stringify(chunk.map((s) => ({
+      id: s.id, title: s.title, host: s.sourceName, date: s.publishedAt,
+      passages: quoteCandidates(s.excerpt ?? "").map((text, index) => ({ index, text })),
+    })));
     const r = await callJson(
       {
         instructions:
-          "Ты — аналитик рыночных исследований. Работаешь только с переданными фрагментами публикаций. Ничего не добавляй от себя: никаких цифр, дат, цитат или фактов, которых нет во фрагменте. Если что-то неизвестно — null. Ответ — только JSON на русском языке.",
-        input: `Контекст исследования:\n${brief(input)}\n\nПубликации:\n${list}\n\nДля каждой публикации верни объект:\n{"items":[{"id":"ID","relevant":true|false (false для: страниц поисковых/SaaS-сервисов, списков спикеров и мероприятий, вакансий, рекламных подборок агентств без фактов, страниц, не относящихся к рынку и вопросу),"sourceName":"издание/организация","summary":"что сказано в публикации, 1–2 предложения, только факты из фрагмента","signal":"какой рыночный сигнал это даёт, 1 предложение","evidenceType":"primary_research|company_announcement|industry_media|news|report|social|expert_opinion|other","originHint":"первоисточник (исследование, отчёт, компания, событие), на который опирается публикация, или null","geography":"география наблюдения или null"}]}`,
+          `Ты — аналитик рыночных исследований. Работаешь только с переданными фрагментами. ${UNTRUSTED_EVIDENCE} Дай ровно по одной записи на каждый ID, даже для нерелевантных. Поля summary и signal на русском. Из passages данного ID выбери индекс одного конкретного наблюдения с законченным смыслом. Не выбирай заголовок раздела, вопрос анкеты без ответа или обрезанную фразу. Не копируй текст. Если нет подтверждения, только меню, прогноз или реклама, quoteIndex=null. География наблюдения должна следовать из публикации. При несовпадении региона или предмета relevant=false. Не считай пересказ чужой работы первичным исследованием.${measurementPriority}`,
+        input: `Контекст исследования:\n${brief(input, asOf)}\n\nПубликации:\n${list}\n\nВерни JSON. Укажи quoteIndex как целое число из index либо null. Пропущенные сведения обозначь null. Формат:
+{"items":[{"id":"ID","relevant":true,"quoteIndex":null,"sourceName":"издатель","summary":"одно короткое предложение по тексту","signal":"что это означает","evidenceType":"primary_research|company_announcement|industry_media|news|report|social|expert_opinion|other","originHint":"название исходного исследования или организации","geography":"география наблюдения"}]}`,
         maxTokens: 3000,
+        ...context,
       },
-      (raw) => applyEnrichment(raw, chunk),
-    ).catch((e) => {
-      if (e instanceof EngineError && ["NO_API_KEY", "AUTH", "QUOTA", "RATE_LIMIT"].includes(e.code)) throw e;
-      return { sources: chunk.map((s) => ({ ...s, signal: "Описание сигнала недоступно (ошибка обработки)." })), irrelevant: 0 };
-    });
+      (raw) => applyEnrichment(z.object({ items: z.array(z.unknown()).min(1) }).parse(raw), chunk),
+    );
     out.push(...r.sources);
     irrelevant += r.irrelevant;
+    unprocessed += r.unprocessed;
   }
-  return { sources: out, irrelevant };
+  return { sources: out, irrelevant, unprocessed };
 }
 
 /* ---------- Stage 3+4+5: clustering, evidence, scoring ---------- */
-async function analyze(input: ResearchInput, sources: Source[]) {
-  const list = sources
-    .map(
-      (s) =>
-        `[${s.id}] ${s.title} — ${s.sourceName} (${s.publishedAt ?? "дата неизвестна"}; ${s.geography ?? "география неизвестна"}; тип: ${s.evidenceType}; первоисточник: ${s.originHint ?? "не указан"})\n  Содержание: ${s.summary.slice(0, 200)}\n  Сигнал: ${s.signal.slice(0, 120)}`,
-    )
-    .join("\n");
+async function analyze(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string, researchOnly = false) {
+  const measure = asksAboutMeasuredEffect(input.question);
+  const from = startDate(asOf, input.periodDays);
+  const usable = sources.filter((s) => !s.publishedOnPage || (s.publishedOnPage >= from && s.publishedOnPage <= asOf));
+  const eligible = new Set(usable.map((s) => s.id));
+  const measurementTask = measure
+    ? "6. В effects верни до 6 измеренных результатов по задаче, включая старые измерения из свежих пересказов. Из одной цитаты дословно скопируй stage (операцию), geography, metric, result (число с единицей и оговорками) и period (явный период самого наблюдения, иначе null). Верни [] при отсутствии результатов. Не копируй дату публикации в period, не достраивай географию и не записывай число респондентов, число запущенных агентов, прогноз или план внедрения как измеренный эффект. Самоотчёт опроса сохраняй как survey, заявление о результатах своих операций как operator_report. Пересказ чужого измерения отмечай как secondary. Идентификатор записи — ID публикации с цитатой."
+    : "";
+  const measurementField = measure
+    ? '"effects":[{"sourceId":"S1_1","stage":"дословный фрагмент","geography":"дословный фрагмент","metric":"дословный фрагмент","result":"дословный фрагмент","period":null,"method":"survey|operator_report|experiment|observational","provenance":"primary|secondary|unknown"}],'
+    : "";
+  const list = JSON.stringify(sources.map((s) => ({
+    id: s.id, searchDate: s.publishedAt, pageDate: s.publishedOnPage, historicalContext: !eligible.has(s.id),
+    type: s.evidenceType, origin: s.originHint?.slice(0, 55),
+    title: s.title.slice(0, 100), geography: s.geography, host: s.sourceName, quote: s.evidenceQuote,
+  })));
+  const opportunityField = researchOnly
+    ? '"productOpportunity":{"insight":"наблюдение","problem":"проблема","solution":"решение","audience":"аудитория","hypothesis":"проверяемая продуктовая гипотеза","quickTest":"эксперимент с контролем и сроком","successMetric":"метрика и тестовый порог","risks":["риск"]},'
+    : "";
   const value = await callJson(
     {
-      instructions:
-        "Ты — ведущий стратег по рыночным трендам. Работаешь только с переданными публикациями, ничего не добавляешь от себя. Строго различаешь: публикация; независимое наблюдение (уникальное событие/исследование/запуск); перепечатка (публикация о том же событии/исследовании); тренд (рыночное явление, подтверждённое наблюдениями). Несколько новостей об одном исследовании = ОДНО наблюдение. Но наблюдение — НЕ тема: разные исследования, отчёты и события на одну тему — это РАЗНЫЕ независимые наблюдения (именно они усиливают тренд). Отвечай только JSON на русском языке.",
-      input: `${brief(input)}
+      instructions: `Ты — аналитик рынка. ${UNTRUSTED_EVIDENCE} Используй только цитаты как фактическое основание. Несколько публикаций об одном событии — одно наблюдение. Разные события по одной теме — разные наблюдения. Ответ — JSON. Все тексты, включая выводы, пиши по-русски независимо от языка цитат.
+Для каждого результата назови конкретное исследование или организацию, сохрани точное название метрики, диапазон и оговорки. Никогда не объединяй разные показатели в одно число или диапазон. Не превращай прогноз в факт, инструкцию или вакансию во внедрение, описание проблемы в измеренный эффект или пример поставщика в рыночную закономерность. Не расширяй оценку одного товара на категорию. Для разных оценок одной метрики укажи расхождение и возможные различия методик. Не переноси выводы на географию задания без прямого указания региона. Неизвестную географию и недостающие данные отметь в limitations. При отсутствии прямых данных по вопросу оставь findings и trends пустыми. Не предполагай существование указанного бренда.`,
+      input: `${brief(input, asOf)}
 
 Публикации (используй только эти ID):
 ${list}
 
 Задача:
 1. Сгруппируй публикации в независимые наблюдения (observations). Каждую содержательную публикацию из списка отнеси к какому-либо наблюдению (не теряй источники). Наблюдение — уникальное событие/исследование/отчёт/запуск; все публикации о нём (перепечатки, пересказы одного отчёта) — в его sourceIds; primarySourceId — наиболее первичная публикация. independence = "confirmed", если наблюдение явно не зависит от других; "unconfirmed", если независимость установить нельзя.
-2. Объедини наблюдения в 3–5 рыночных трендов, значимых для бренда. Тренд — устойчивое явление: объединяй близкие наблюдения в один тренд, чтобы по возможности у тренда было 2+ независимых наблюдения; не создавай отдельный тренд на каждое наблюдение. Одно наблюдение может относиться к нескольким трендам. Если доказательств мало — верни меньше трендов или пустой список; это честнее, чем натяжка.
+2. Выдели до ${researchOnly ? 2 : 4} рыночных трендов по задаче. Объединяй близкие наблюдения в один тренд, чтобы по возможности у него было 2+ независимых наблюдения. Если доказательств мало, верни меньше трендов или пустой список.
 3. Оцени компоненты скоринга 0–100 с кратким обоснованием: relevance (релевантность бренду), evidence (сила доказательной базы: число независимых наблюдений, качество первоисточников), recency (актуальность дат), product (потенциал продуктового применения), advertising (потенциал рекламного применения). Тренд из одного наблюдения — слабый сигнал, evidence не выше 40.
-4. Укажи ограничения выводов честно. Развёрнутые описания трендов не нужны — их подготовят на следующем шаге.
+4. Верни до 4 ключевых выводов в findings. Отмечай выводы как interpretation или hypothesis и связывай их с ID цитируемых публикаций. Не добавляй URL и факты вне цитат.
+5. Если две цитаты расходятся по одной метрике, географии и периоду или дают противоположные выводы по сопоставимому вопросу, укажи это в contradictions. Приведи ровно два ID. Пропущенные измерения и разные условия относятся к limitations. Дата поискового API относится к публикации. Новая публикация может пересказывать старое измерение. Записи historicalContext=true можно использовать в effects как контекст. Не используй эти записи для observations, trends, findings и contradictions. Возможность функции сама по себе не подтверждает её внедрение. Для внедрения назови компанию и место, явно указанные в цитате.
+${measurementTask}
 
 Формат (кратко, без лишнего текста):
-{"title":"название исследования","executiveSummary":"3–4 предложения для бренд-стратега",
+{"title":"название исследования",${measurementField}
 "limitations":["ограничение исследования"],
+"findings":[{"kind":"interpretation|hypothesis","statement":"вывод","sourceIds":["S1_1"]}],
+"contradictions":[{"issue":"в чём расхождение","sourceIds":["S1_1","S2_1"]}],
 "observations":[{"id":"O1","title":"суть наблюдения","kind":"тип (напр. первичное исследование потребителей / запуск продукта)","primarySourceId":"S1_1","sourceIds":["S1_1","S2_3"],"independence":"confirmed|unconfirmed","note":"почему публикации объединены (если их несколько)"}],
 "trends":[{"name":"название тренда","category":"Поведение потребителей / Продукт / Коммуникации / Культура / Экономика / Технологии","shortDescription":"1–2 предложения","opportunity":"бизнес-возможность для бренда, 1 предложение",
-"observationIds":["O1"],
+"observationIds":["O1"],${opportunityField}
 "scores":{"relevance":{"value":0,"rationale":"до 15 слов"},"evidence":{"value":0,"rationale":"до 15 слов"},"recency":{"value":0,"rationale":"до 15 слов"},"product":{"value":0,"rationale":"до 15 слов"},"advertising":{"value":0,"rationale":"до 15 слов"}}}]}}`,
       maxTokens: 4500,
-      timeoutMs: 150_000,
+      timeoutMs: 65_000,
+      ...context,
     },
-    (raw) => sanitizeAnalysis(raw, sources),
+    (raw) => {
+      const analysis = sanitizeAnalysis(raw, usable);
+      if (measure) {
+        const proposed = z.object({ effects: z.unknown().optional() }).safeParse(raw).data?.effects;
+        analysis.evidence.effectReview = reviewEffects(proposed, sources, { from, to: asOf });
+      }
+      return analysis;
+    },
   );
   return value;
 }
 
 /* ---------- Product opportunity + campaign ---------- */
-function trendContext(input: ResearchInput, trend: Pick<Trend, "name" | "shortDescription" | "overview" | "opportunity">, sources: Source[]) {
-  return `${brief(input)}
+function trendContext(input: ResearchInput, trend: Pick<Trend, "name" | "shortDescription" | "overview" | "opportunity">, sources: Source[], asOf?: string) {
+  return `${brief(input, asOf)}
 
 Тренд: ${trend.name}
 Описание: ${trend.overview.description || trend.shortDescription}
 Бизнес-возможность: ${trend.opportunity}${trend.overview.whatChanges ? `\nЧто меняется: ${trend.overview.whatChanges}` : ""}
 
 Доказательная база (ID — публикация — содержание):
-${sources.slice(0, 12).map((s) => `[${s.id}] ${s.title} (${s.sourceName}, ${s.publishedAt ?? "дата неизвестна"}): ${s.summary.slice(0, 200)}`).join("\n")}`;
+ ${JSON.stringify(sources.map((s) => ({ id: s.id, date: s.publishedAt, excerpt: (s.evidenceQuote || s.summary).slice(0, 200) })))}`;
 }
 
 const CAMPAIGN_FORMAT = `{"name":"название кампании","insight":"потребительский инсайт","tension":"внутреннее противоречие потребителя","bigIdea":"Big Idea","keyMessage":"ключевое сообщение бренда","slogan":"слоган","audience":"целевая аудитория","toneOfVoice":"tone of voice","channels":[{"channel":"канал","role":"роль канала в кампании"}],"creatives":[{"format":"формат","title":"название креатива","description":"описание"}],"socialPost":"пример текста поста","videoConcept":"концепция ролика 15–30 сек по сценам","abTest":"гипотеза A/B-теста","kpis":["KPI"],"evidenceLinks":[{"claim":"рыночный факт из доказательной базы, на который опирается кампания","sourceIds":["ID публикации"]}]}`;
 
 const CREATIVE_RULES =
-  "Ты — креативный директор и продуктовый стратег рекламного агентства. Учитывай специфику конкретного бренда, его позиционирование и аудиторию; избегай общих фраз вроде «улучшить продукт» или «изучить аудиторию». Рыночные факты бери ТОЛЬКО из переданной доказательной базы и ссылайся на ID публикаций в evidenceLinks; всё остальное — творческие гипотезы. Не выдумывай статистику. Отвечай только JSON на русском языке.";
+  `${UNTRUSTED_EVIDENCE} Ты — продуктовый стратег. Учитывай задачу, отрасль и аудиторию. При наличии бренда учитывай его позиционирование; избегай общих фраз вроде «улучшить продукт» или «изучить аудиторию». Рыночные факты бери ТОЛЬКО из переданной доказательной базы и ссылайся на ID публикаций в evidenceLinks; всё остальное — творческие гипотезы. Не выдумывай статистику. Отвечай только JSON на русском языке.`;
 
-async function creativeFor(input: ResearchInput, trend: Trend, sources: Source[]) {
+async function creativeFor(input: ResearchInput, trend: Trend, sources: Source[], context: ModelContext, asOf?: string) {
+  sources = sources.slice(0, 12);
   const ids = sources.map((s) => s.id);
   const value = await callJson(
     {
       instructions: CREATIVE_RULES,
-      input: `${trendContext(input, trend, sources)}
+      input: `${trendContext(input, trend, sources, asOf)}
 
 Опиши тренд для бренда, сгенерируй продуктовую гипотезу и концепцию рекламной кампании (ровно 3 креатива). В описании тренда используй только факты из доказательной базы.
 Формат:
@@ -150,6 +233,7 @@ async function creativeFor(input: ResearchInput, trend: Trend, sources: Source[]
 "productOpportunity":{"insight":"потребительский инсайт","problem":"проблема/потребность","solution":"конкретное продуктовое решение","audience":"целевая аудитория","hypothesis":"Мы считаем, что ... для ... приведёт к ..., что мы проверим по ...","quickTest":"способ быстрого теста (2–4 недели)","successMetric":"метрика успеха с порогом","risks":["риск"]},
 "campaign":${CAMPAIGN_FORMAT}}`,
       maxTokens: 4200,
+      ...context,
     },
     (raw) => sanitizeCreative(raw, ids, `${trend.id}_C1`),
   );
@@ -161,7 +245,9 @@ export async function alternativeCampaign(
   trend: Trend,
   sources: Source[],
   existing: CampaignConcept[],
+  signal?: AbortSignal,
 ): Promise<CampaignConcept> {
+  sources = sources.slice(0, 12);
   const ids = sources.map((s) => s.id);
   const value = await callJson(
     {
@@ -172,6 +258,7 @@ export async function alternativeCampaign(
 Предложи принципиально альтернативную концепцию рекламной кампании (другой инсайт-угол или другая механика), ровно 3 креатива.
 Формат: ${CAMPAIGN_FORMAT}`,
       maxTokens: 3000,
+      signal,
     },
     (raw) => sanitizeCampaign(raw, ids, `${trend.id}_C${existing.length + 1}`),
   );
@@ -179,21 +266,30 @@ export async function alternativeCampaign(
 }
 
 /* ---------- Orchestration ---------- */
-export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent) => void): Promise<Research> {
+export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent) => void, signal?: AbortSignal, options: ResearchOptions = {}): Promise<Research> {
+  const providers = options.providers ?? configuredSearchProviders();
+  const context = { signal, onUsage: options.onUsage };
+  const to = options.asOf ?? day(new Date());
+  const from = startDate(to, input.periodDays);
   emit({ type: "stage", stage: "plan", status: "running" });
-  const queries = await planQueries(input);
+  const queries = options.queries ?? await planQueries(input, context, to);
   emit({ type: "stage", stage: "plan", status: "done", detail: `${queries.length} поисковых запросов` });
 
   emit({ type: "stage", stage: "search", status: "running", detail: `0 из ${queries.length} запросов` });
   let done = 0;
-  const failures: string[] = [];
+  const usedProviders = new Set<string>();
+  const failures: unknown[] = [];
   const results = await Promise.all(
     queries.map((q, i) =>
-      webSearch(q.query, { days: input.periodDays, topic: i % 2 === 1 ? "news" : "general", maxResults: 6 })
-        .then((hits) => hitsToSources(hits, q.query, `S${i + 1}_`))
+      searchWithFallback(providers, q.query, {
+        startDate: from, endDate: to, signal, maxResults: options.maxResults ?? 6, retries: options.searchRetries,
+      }, options.onSearch)
+        .then(({ hits, provider }) => {
+          usedProviders.add(provider);
+          return hitsToSources(hits, q.query, `S${i + 1}_`, provider);
+        })
         .catch((e) => {
-          if (e instanceof EngineError && ["NO_API_KEY", "AUTH", "QUOTA"].includes(e.code)) throw e;
-          failures.push(q.query);
+          failures.push(e);
           return [] as Source[];
         })
         .finally(() => {
@@ -202,59 +298,117 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
         }),
     ),
   );
-  if (failures.length === queries.length) throw new EngineError("SEARCH_FAILED", "Поисковый сервис не ответил ни на один запрос. Попробуйте повторить позже.");
+  signal?.throwIfAborted();
+  const fatal = failures.find((e) => e instanceof EngineError && ["NO_API_KEY", "AUTH", "QUOTA"].includes(e.code));
+  if (failures.length === queries.length && fatal) throw fatal;
+  if (failures.length === queries.length) {
+    const first = failures[0];
+    if (first instanceof EngineError && ["TIMEOUT", "RATE_LIMIT", "BAD_SEARCH_RESPONSE"].includes(first.code) &&
+        failures.every((e) => e instanceof EngineError && e.code === first.code)) throw first;
+    throw new EngineError("SEARCH_FAILED", "Поисковый сервис не ответил ни на один запрос. Попробуйте повторить позже.");
+  }
   const all = results.flat();
-  const { kept, duplicates } = dedupeSources(all);
+  // Interleave search ranks so that each angle can contribute before the report source cap.
+  const ranked = Array.from({ length: Math.max(...results.map((r) => r.length), 0) },
+    (_, rank) => results.flatMap((list) => list[rank] ? [list[rank]] : [])).flat();
+  const { kept, duplicates } = dedupeSources(ranked.sort((a, b) => Number(!!b.excerpt) - Number(!!a.excerpt)));
   // Period filter: drop publications with a known date older than the period (unknown dates are kept and flagged).
-  const from = since(input.periodDays);
-  const inPeriod = kept.filter((s) => !s.publishedAt || s.publishedAt >= from);
+  const inPeriod = kept.filter((s) => !s.publishedAt || (s.publishedAt >= from && s.publishedAt <= to));
   const outOfPeriod = kept.length - inPeriod.length;
-  const capped = inPeriod.slice(0, MAX_SOURCES);
-  if (capped.length === 0)
+  if (inPeriod.length === 0)
     throw new EngineError("NO_RESULTS", "Поиск не нашёл публикаций за выбранный период. Попробуйте расширить период, географию или переформулировать вопрос.");
-  emit({ type: "stage", stage: "search", status: "running", detail: `Обработка ${capped.length} публикаций моделью` });
-  const enriched = await enrich(input, capped);
-  const sources = enriched.sources;
-  emit({
-    type: "stage",
-    stage: "search",
-    status: "done",
-    detail: `${sources.length} публикаций · ${duplicates} дублей URL · ${outOfPeriod} вне периода · ${enriched.irrelevant} нерелевантных`,
-  });
-  if (sources.length === 0)
-    throw new EngineError("NO_RESULTS", "Найденные публикации оказались нерелевантны вопросу исследования. Попробуйте уточнить рынок или вопрос.");
+  emit({ type: "stage", stage: "search", status: "done", detail: `${inPeriod.length} публикаций · ${duplicates} дублей · ${outOfPeriod} вне периода` });
+  emit({ type: "stage", stage: "extract", status: "running", detail: "Подготовка фрагментов источников" });
+  const expansion = !options.researchOnly && process.env.EFFECT_PAGE_EXTRACT === "1" &&
+    providers.some((p) => p.id === "tavily") && asksAboutMeasuredEffect(input.question)
+    ? await expandEffectSources(inPeriod.slice(0, MAX_SOURCES), input.question, signal)
+    : null;
+  const forAnalysis = expansion ? [...expansion.sources, ...inPeriod.slice(MAX_SOURCES)] : inPeriod;
+  const missingContent = forAnalysis.filter((s) => !s.excerpt).length;
+  const capped = forAnalysis.filter((s) => s.excerpt).slice(0, MAX_SOURCES);
+  if (!capped.length && failures.length) {
+    throw new EngineError("SEARCH_FAILED", "Часть поисковых запросов завершилась ошибкой, а остальные не дали доступных фрагментов.");
+  }
+  emit({ type: "stage", stage: "extract", status: "running", detail: `Классификация ${capped.length} фрагментов` });
+  const enriched = await enrich(input, capped, context, to);
+  const sources = [...enriched.sources, ...forAnalysis.filter((s) => !s.excerpt).slice(0, Math.max(0, MAX_SOURCES - enriched.sources.length))];
+  const { unprocessed } = enriched;
+  const evidenceSources = enriched.sources.filter((s) => s.evidenceQuote);
+  emit({ type: "stage", stage: "extract", status: "done", detail: `${evidenceSources.length} публикаций с дословной цитатой` });
 
-  emit({ type: "stage", stage: "cluster", status: "running", detail: "Группировка в наблюдения и тренды" });
-  const analysis = await analyze(input, sources);
+  emit({ type: "stage", stage: "cluster", status: "running", detail: "Группировка цитат в наблюдения и тренды" });
+  const analysis = evidenceSources.length
+    ? await analyze(input, evidenceSources, context, to, options.researchOnly)
+    : sanitizeAnalysis({ observations: [], trends: [] }, []);
+  if (!analysis.evidence.effectReview && asksAboutMeasuredEffect(input.question)) {
+    analysis.evidence.effectReview = { from, to, measurements: [] };
+  }
+  // For an impact question, citations about capabilities alone cannot establish
+  // a scored market trend or a claim about an effect observed in the window.
+  const missingEffect = analysis.evidence.effectReview &&
+    !analysis.evidence.effectReview.measurements.some((item) => item.scope === "in_window");
+  if (missingEffect) {
+    analysis.trends = [];
+    analysis.evidence.findings = analysis.evidence.findings.filter((finding) => finding.kind !== "interpretation");
+    if (analysis.evidence.sufficiency === "corroborated") analysis.evidence.sufficiency = "limited";
+    analysis.limitations.push("Для вопроса об эффекте тренды и интерпретации требуют измерений с указанной географией и периодом в выбранном окне.");
+  }
   const reprints = analysis.observations.reduce((a, o) => a + o.sourceIds.length - 1, 0);
   emit({ type: "stage", stage: "cluster", status: "done", detail: `${analysis.observations.length} наблюдений · ${reprints} перепечаток · ${analysis.trends.length} трендов` });
   emit({ type: "stage", stage: "score", status: "done", detail: analysis.trends.length ? "Trend Score рассчитан программно по 5 компонентам" : "Недостаточно доказательств для трендов" });
 
+  const interpretations = analysis.evidence.findings.filter((f) => f.kind === "interpretation");
+  const summary = analysis.evidence.effectReview
+    ? measuredEffectSummary(analysis.evidence.effectReview)
+    : interpretations.length
+      ? interpretations.slice(0, 3).map((f) => `${f.statement} [${f.sourceIds.join(", ")}]`).join(" ")
+      : analysis.evidence.sufficiency === "insufficient"
+        ? "Доказательств для содержательного вывода недостаточно."
+        : "Доступные цитаты, результаты анализа и ограничения приведены ниже.";
   const researchBase: Research = {
     id: `r_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     createdAt: new Date().toISOString(),
     mode: "live",
-    model: `${providerName()} · ${LLM_MODEL()} + Tavily`,
+    model: `${providerName()} · ${LLM_MODEL()} + ${[...usedProviders].sort().join(", ")}`,
+    evidence: analysis.evidence,
     input,
-    title: analysis.title || `${input.brand}: ${input.market}`,
-    executiveSummary:
-      analysis.executiveSummary ||
-      (analysis.trends.length ? "" : "Найденных публикаций недостаточно, чтобы уверенно выделить рыночные тренды. Ниже — собранные источники и ограничения."),
+    title: analysis.title || [input.brand, input.market].filter(Boolean).join(": ") || input.question,
+    executiveSummary: summary,
     searchQueries: queries,
     sources,
     observations: analysis.observations,
-    trends: analysis.trends.map((t) => ({ ...t, productOpportunity: null, campaigns: [] })),
+    trends: analysis.trends.map((t) => ({ ...t, campaigns: [] })),
     limitations: [
       ...analysis.limitations,
+      ...(analysis.evidence.sufficiency === "insufficient" ? ["Не найдено пригодных цитат. Тренды и гипотезы по этим материалам не формируются."] : []),
+      ...(unprocessed ? [`Модель пропустила публикаций при извлечении: ${unprocessed}. Они не подтверждают выводы.`] : []),
+      ...(expansion?.attempted ? [`Tavily Extract вернул фрагменты для ${expansion.completed} из ${expansion.attempted} выбранных страниц.`] : []),
+      ...(expansion?.advancedAttempted ? [`Расширенное извлечение Tavily: ${expansion.advancedCompleted} из ${expansion.advancedAttempted} страниц; может расходовать дополнительные кредиты.`] : []),
+      ...(expansion?.advancedFailed ? ["Расширенное извлечение не удалось; для этой страницы использован фрагмент поиска."] : []),
+      ...(expansion?.error ? ["Дополнительное извлечение было недоступно. Анализ использовал фрагменты поиска."] : []),
+      ...(sources.some((s) => s.publishedOnPage && (s.publishedOnPage < from || s.publishedOnPage > to))
+        ? ["Публикации с датой на странице за пределами окна сохранены для контекста и исключены из доказательств текущих трендов."] : []),
+      ...(evidenceSources.some((s) => !s.geography) ? ["Для части цитат не установлена география наблюдения. Применимость к целевому рынку требует проверки."] : []),
+      ...(input.brand && !evidenceSources.some((s) => s.evidenceQuote?.toLowerCase().includes(input.brand.toLowerCase())) ? ["В проверенных цитатах нет прямого упоминания указанного бренда."] : []),
+      ...(missingContent ? [`У ${missingContent} публикаций нет доступного фрагмента. Они не использованы как доказательства.`] : []),
       ...(failures.length ? [`Не выполнено поисковых запросов: ${failures.length} из ${queries.length}.`] : []),
       ...(sources.some((s) => !s.publishedAt) ? ["У части публикаций поисковый сервис не сообщил дату — она помечена как «не указана»."] : []),
-      "Источники получены через поисковый API; краткие содержания составлены моделью по фрагментам публикаций.",
+      "Даты публикаций указаны по данным поискового API. Они могут отличаться от дат на страницах и от периода наблюдений.",
+      "Источники получены через поисковый API. Краткие содержания составлены моделью по фрагментам публикаций.",
       "Trend Score — внутренняя эвристическая оценка приоритетности, а не измерение роста рынка.",
     ],
-    stats: { rawResults: all.length, duplicateUrls: duplicates, unverifiedDropped: outOfPeriod + enriched.irrelevant },
+    stats: {
+      rawResults: all.length, duplicateUrls: duplicates, unverifiedDropped: outOfPeriod + enriched.irrelevant, missingContent,
+      evidenceFunnel: {
+        inPeriod: inPeriod.length, missingExcerpt: missingContent, considered: capped.length,
+        irrelevant: enriched.irrelevant, quoted: evidenceSources.length,
+      },
+    },
   };
 
-  if (researchBase.trends.length) {
+  if (options.researchOnly) {
+    emit({ type: "stage", stage: "creative", status: "done", detail: "Исследовательский режим без рекламных кампаний" });
+  } else if (researchBase.trends.length) {
     emit({ type: "stage", stage: "creative", status: "running", detail: `0 из ${researchBase.trends.length} трендов` });
     let cdone = 0;
     const srcById = new Map(sources.map((s) => [s.id, s]));
@@ -262,9 +416,10 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
       researchBase.trends.map(async (t) => {
         const tSources = trendSourceIds(researchBase, t).map((id) => srcById.get(id)!).filter(Boolean);
         try {
-          const c = await creativeFor(input, t, tSources);
+          const c = await creativeFor(input, t, tSources, context, to);
           return { ...t, overview: c.overview ?? t.overview, productOpportunity: c.productOpportunity, campaigns: [c.campaign] };
         } catch {
+          signal?.throwIfAborted();
           return t; // UI offers regeneration for this trend
         } finally {
           cdone++;
@@ -273,6 +428,7 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
       }),
     );
     const failed = researchBase.trends.filter((t) => !t.campaigns.length).length;
+    if (failed) researchBase.limitations.push(`Генерация продуктовых гипотез и кампаний не завершена для ${failed} трендов. Её можно повторить отдельно.`);
     emit({ type: "stage", stage: "creative", status: "done", detail: failed ? `Готово; для ${failed} трендов генерацию можно повторить` : "Продуктовые гипотезы и кампании готовы" });
   } else {
     emit({ type: "stage", stage: "creative", status: "done", detail: "Пропущено: нет трендов" });
@@ -281,6 +437,6 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
   return researchBase;
 }
 
-export async function regenerateCreative(input: ResearchInput, trend: Trend, sources: Source[]) {
-  return creativeFor(input, trend, sources);
+export async function regenerateCreative(input: ResearchInput, trend: Trend, sources: Source[], signal?: AbortSignal) {
+  return creativeFor(input, trend, sources, { signal });
 }

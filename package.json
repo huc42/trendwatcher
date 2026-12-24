@@ -5,10 +5,15 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "start": "next start -p 3000",
-    "lint": "next lint",
+    "start": "node --env-file-if-exists=.env.local scripts/start.mjs",
+    "typecheck": "tsc --noEmit",
+    "check:providers": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/check-providers.ts",
     "test": "tsx --conditions=react-server --test tests/*.test.ts",
-    "build:static": "node scripts/build-static.mjs"
+    "build:static": "node scripts/build-static.mjs",
+    "benchmark": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/benchmark.ts",
+    "benchmark:review": "node --import tsx scripts/review-benchmark.ts",
+    "benchmark:replay": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/replay-benchmark.ts",
+    "benchmark:extract": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/extract-review.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.1.1",
@@ -21,16 +26,21 @@
     "recharts": "^2.15.4",
     "server-only": "^0.0.1",
     "tailwind-merge": "^2.6.0",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.10.7",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.3",
     "autoprefixer": "^10.4.20",
-    "postcss": "^8.5.1",
+    "postcss": "^8.5.23",
     "tailwindcss": "^3.4.17",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "$postcss"
+    }
   }
 }

@@ -1,9 +1,10 @@
 /**
  * Validation layer between raw LLM output and the app's data model.
- * Guarantees: no invented URLs (only URLs present in real search citations survive),
+ * Guarantees: no invented URLs (only URLs present in actual search results are accepted),
  * all cross-references (trend → observation → source) point at existing ids, scores clamped 0–100.
  */
 import { z } from "zod";
+import { exactQuote, normalizeExcerpt, quoteCandidates, supportedWording, verifyEvidence } from "./evidence";
 import { capEvidenceScore, consolidateObservations, splitObservations } from "./analytics";
 import {
   CampaignConceptSchema,
@@ -30,11 +31,11 @@ const num = z.preprocess((v) => {
 
 export function normalizeDate(d: string | null): string | null {
   if (!d) return null;
-  const iso = d.match(/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?/);
-  if (iso) {
-    const y = Number(iso[1]);
-    if (y < 1990 || y > 2100) return null;
-    return [iso[1], iso[2] ?? "01", iso[3] ?? "01"].join("-");
+  const iso = d.match(/^(\d{4}-\d{2}-\d{2})(?:T|\s|$)/)?.[1];
+  if (/^\d{4}/.test(d)) {
+    if (!iso || Number(iso.slice(0, 4)) < 1990 || Number(iso.slice(0, 4)) > 2100) return null;
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) || !date.toISOString().startsWith(iso) ? null : iso;
   }
   const t = Date.parse(d); // e.g. RFC 2822 "Mon, 10 Nov 2025 12:00:00 GMT" from news search
   if (Number.isNaN(t)) return null;
@@ -54,26 +55,31 @@ const hostOf = (u: string) => {
  * Converts raw search-API hits into Sources. URLs and dates come ONLY from the search API;
  * the model later adds summaries and classification but can never introduce a URL or a date.
  */
-export function hitsToSources(hits: { title: string; url: string; content: string; publishedDate: string | null }[], query: string, idPrefix: string): Source[] {
+export function hitsToSources(hits: { title: string; url: string; content: string; publishedDate: string | null }[], query: string, idPrefix: string, searchProvider?: string): Source[] {
   const out: Source[] = [];
   hits.forEach((h, i) => {
     let url: string;
     try {
-      url = new URL(h.url).toString();
+      const parsed = new URL(h.url);
+      if (parsed.username || parsed.password) return;
+      url = parsed.toString();
     } catch {
       return;
     }
     if (!/^https?:/.test(url)) return;
     // Pages of search/data vendors describe the tool, not the market.
     if (/(^|\.)(tavily\.com|google\.com|bing\.com)$/.test(new URL(url).hostname)) return;
+    const excerpt = normalizeExcerpt(h.content).slice(0, 600);
     out.push({
       id: `${idPrefix}${i + 1}`,
-      title: h.title.slice(0, 300),
+      title: h.title.slice(0, 140) || hostOf(url),
       url,
       sourceName: hostOf(url),
       publishedAt: normalizeDate(h.publishedDate),
       geography: null,
-      summary: h.content.replace(/\s+/g, " ").trim().slice(0, 600) || "Краткое содержание недоступно.",
+      summary: excerpt || "Краткое содержание недоступно.",
+      excerpt,
+      searchProvider,
       signal: "",
       evidenceType: "other",
       originHint: null,
@@ -90,13 +96,15 @@ const RawEnrich = z.object({
   sourceName: str(),
   summary: str(),
   signal: str(),
+  quote: z.string().nullish().catch(null),
+  quoteIndex: z.number().int().nonnegative().nullable().optional().catch(null),
   evidenceType: z.preprocess((v) => String(v ?? "other"), z.enum(EVIDENCE_TYPES).catch("other")),
   originHint: z.preprocess((v) => (v == null || v === "" || v === "null" ? null : String(v)), z.string().nullable()),
   geography: z.preprocess((v) => (v == null || v === "" || v === "null" ? null : String(v)), z.string().nullable()),
 });
 
 /** Applies the model's per-source enrichment; unknown ids are ignored, irrelevant sources dropped. */
-export function applyEnrichment(raw: unknown, sources: Source[]): { sources: Source[]; irrelevant: number } {
+export function applyEnrichment(raw: unknown, sources: Source[]) {
   const arr = Array.isArray((raw as { items?: unknown[] })?.items) ? (raw as { items: unknown[] }).items : Array.isArray(raw) ? raw : [];
   const byId = new Map<string, z.infer<typeof RawEnrich>>();
   for (const item of arr) {
@@ -116,16 +124,19 @@ export function applyEnrichment(raw: unknown, sources: Source[]): { sources: Sou
         ? {
             ...s,
             sourceName: e.sourceName.slice(0, 120) || s.sourceName,
-            summary: e.summary || s.summary,
-            signal: e.signal || "Описание сигнала недоступно.",
+            summary: e.summary.slice(0, 450) || s.summary,
+            evidenceQuote: e.quoteIndex === undefined
+              ? exactQuote(e.quote ?? "", s.excerpt ?? "")
+              : e.quoteIndex === null ? undefined : quoteCandidates(s.excerpt ?? "")[e.quoteIndex],
+            signal: e.signal.slice(0, 150) || "Описание сигнала недоступно.",
             evidenceType: e.evidenceType,
-            originHint: e.originHint,
-            geography: e.geography,
+            originHint: e.originHint?.slice(0, 120) ?? null,
+            geography: e.geography?.slice(0, 100) ?? null,
           }
         : { ...s, signal: "Описание сигнала недоступно (модель не обработала публикацию)." },
     );
   }
-  return { sources: kept, irrelevant };
+  return { sources: kept, irrelevant, unprocessed: sources.filter((s) => !byId.has(s.id)).length };
 }
 
 /* ---------- Analysis (clustering + scoring) ---------- */
@@ -148,13 +159,14 @@ const RawAnalysis = z.object({
       independence: z.preprocess((v) => (v === "confirmed" ? "confirmed" : "unconfirmed"), z.enum(["confirmed", "unconfirmed"])),
       note: str(),
     }),
-  ).catch([]),
+  ),
   trends: z.array(
     z.object({
       name: str(),
       category: str("Без категории"),
       shortDescription: str(),
       opportunity: str(),
+      productOpportunity: ProductOpportunitySchema.nullish().catch(null),
       overview: z.preprocess((v) => v ?? {}, z.object({
         description: str(),
         whatChanges: str(),
@@ -172,7 +184,7 @@ const RawAnalysis = z.object({
         advertising: RawScore,
       })),
     }),
-  ).catch([]),
+  ),
 });
 
 export function sanitizeAnalysis(raw: unknown, sources: Source[]) {
@@ -207,10 +219,17 @@ export function sanitizeAnalysis(raw: unknown, sources: Source[]) {
   const obsIds = new Set(observations.map((o) => o.id));
 
   // 3. trends: remap and validate observation ids; programmatic evidence cap
-  const trends: Omit<Trend, "productOpportunity" | "campaigns">[] = [];
+  const trends: Omit<Trend, "campaigns">[] = [];
+  let rejected = 0;
   p.trends.forEach((t, i) => {
     const ids = [...new Set(t.observationIds.flatMap((id) => remap.get(id)).filter((id) => obsIds.has(id)))];
     if (!ids.length || !t.name) return;
+    const linked = new Set(observations.filter((o) => ids.includes(o.id)).flatMap((o) => o.sourceIds));
+    const quotes = sources.filter((s) => linked.has(s.id) && s.evidenceQuote).map((s) => s.evidenceQuote!);
+    if (!supportedWording(t.name + " " + t.shortDescription, quotes)) {
+      rejected++;
+      return;
+    }
     const independent = observations.filter((o) => ids.includes(o.id) && o.independence === "confirmed").length;
     const cap = capEvidenceScore(t.scores.evidence.value, independent);
     trends.push({
@@ -219,6 +238,7 @@ export function sanitizeAnalysis(raw: unknown, sources: Source[]) {
       category: t.category,
       shortDescription: t.shortDescription,
       opportunity: t.opportunity,
+      productOpportunity: t.productOpportunity ?? null,
       overview: t.overview,
       observationIds: ids,
       scores: {
@@ -233,9 +253,10 @@ export function sanitizeAnalysis(raw: unknown, sources: Source[]) {
     });
   });
   return {
+    evidence: verifyEvidence(raw, sources, observations),
     title: p.title,
     executiveSummary: p.executiveSummary,
-    limitations: p.limitations,
+    limitations: [...p.limitations, ...(rejected ? [`Исключено трендов с неподтверждёнными числами или обобщениями: ${rejected}.`] : [])],
     observations,
     trends,
   };

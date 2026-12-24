@@ -1,4 +1,5 @@
 "use client";
+import { researchTopic } from "@/lib/types";
 import { researchHref, trendHref } from "@/lib/routes";
 import Link from "next/link";
 import { History, Trash2 } from "lucide-react";
@@ -24,15 +25,16 @@ export default function HistoryPage() {
             const k = researchKpis(r);
             return (
               <div key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-4 transition-colors duration-fast hover:bg-paper sm:px-5">
-                <Link href={researchHref(r.id)} className="min-w-0 flex-1">
+                <Link href={researchHref(r.id)} className="min-w-0 basis-full [overflow-wrap:anywhere] sm:flex-1">
                   <div className="flex items-center gap-2">
                     {r.mode === "demo" ? <span className="rounded bg-amber px-1.5 py-0.5 text-micro font-bold uppercase text-white">Демо</span> : <span className="rounded bg-accent px-1.5 py-0.5 text-micro font-bold uppercase text-white">Live</span>}
+                    {store.temporary(r.id) && <span className="text-xs text-amber">Только в этой вкладке</span>}
                     <span className="truncate font-medium hover:text-accent">{r.title}</span>
                   </div>
-                  <div className="mt-1 text-xs text-ink-4">{r.input.brand} · {r.input.market} · {r.input.geography} · {fmtDate(r.createdAt)}</div>
+                  <div className="mt-1 text-xs text-ink-4">{[researchTopic(r.input), r.input.geography].filter(Boolean).join(" · ")} · {fmtDate(r.createdAt)}</div>
                 </Link>
                 <div className="text-xs text-ink-3">{k.trends} трендов · {k.publications} публ. · {k.independent} независ.</div>
-                <Button size="sm" variant="ghost" aria-label="Удалить" onClick={() => confirm("Удалить исследование из истории?") && store.remove(r.id)}><Trash2 className="h-4 w-4" /></Button>
+                <Button size="sm" variant="ghost" aria-label="Удалить" onClick={() => confirm("Удалить исследование из истории?") && !store.remove(r.id) && alert("Не удалось удалить отчёт. Проверьте доступ к хранилищу браузера.")}><Trash2 className="h-4 w-4" /></Button>
               </div>
             );
           })}

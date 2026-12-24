@@ -6,20 +6,26 @@ import { Card, EmptyState, LinkButton, PageSkeleton, SectionTitle } from "@/comp
 import { ResearchHeader } from "@/components/ResearchHeader";
 import { TrendRadar } from "@/components/TrendRadar";
 import { TrendExplorer } from "@/components/TrendExplorer";
-import { researchKpis } from "@/lib/analytics";
+import { researchKpis, trendScore, trendSourceIds } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
 import { useResearch } from "@/lib/store";
+import { ResearchEvidence } from "@/components/ResearchEvidence";
+import { reviseHref } from "@/lib/routes";
+import { publicSourceUrl } from "@/lib/report";
+import { findResearchExample } from "@/lib/research-example";
 
 function Dashboard() {
   const id = useSearchParams().get("id") ?? "";
-  const { ready, research } = useResearch(id);
-  if (!ready) return <PageSkeleton />;
+  const { ready, research: stored } = useResearch(id);
+  const example = findResearchExample(id);
+  const research = example ?? stored;
+  if (!ready && !example) return <PageSkeleton />;
   if (!research)
     return <EmptyState icon={<SearchX className="h-5 w-5" />} title="Исследование не найдено" text="Возможно, оно было удалено или сохранено в другом браузере. Исследования хранятся локально в вашем браузере." action={<LinkButton href="/new" variant="primary">Новое исследование</LinkButton>} />;
 
   const k = researchKpis(research);
   const kpis = [
-    { label: "Тренды", value: k.trends, icon: TrendingUp, hint: "Рыночные явления, подтверждённые наблюдениями" },
+    { label: "Тренды", value: k.trends, icon: TrendingUp, hint: "Кандидаты для дальнейшей проверки" },
     { label: "Публикации", value: k.publications, icon: FileText, hint: `Уникальные после удаления дублей URL; в трендах — ${k.publicationsInTrends}` },
     { label: "Независимые наблюдения", value: k.independent, icon: Layers, hint: "Каждое учитывается один раз, даже если подтверждает несколько трендов" },
     { label: "Исключено перепечаток", value: k.reprintsExcluded, icon: Copy, hint: `Публикации об уже учтённом событии и дубли URL (${research.stats.duplicateUrls})` },
@@ -27,7 +33,7 @@ function Dashboard() {
   ];
 
   return (
-    <div>
+    <div className="[overflow-wrap:anywhere]">
       <ResearchHeader research={research} />
 
       <section aria-label="Ключевые показатели" className="mb-12">
@@ -53,47 +59,77 @@ function Dashboard() {
         <p className="mt-2 text-xs text-ink-4 md:hidden">Пять публикаций об одном исследовании — одно независимое наблюдение; перепечатки не усиливают тренд.</p>
       </section>
 
+      <ResearchEvidence key={research.id} research={research} />
+
       {research.trends.length === 0 ? (
-        <EmptyState icon={<AlertCircle className="h-5 w-5" />} title="Тренды не сформированы" text="Найденных публикаций оказалось недостаточно для выделения трендов. Попробуйте расширить период или географию." action={<LinkButton href="/new" variant="primary">Изменить запрос</LinkButton>} />
+        <EmptyState icon={<AlertCircle className="h-5 w-5" />} title="Тренды не сформированы" text="Найденных публикаций оказалось недостаточно для выделения трендов. Попробуйте расширить период или географию." action={<LinkButton href={reviseHref(research.id)} variant="primary">Изменить запрос</LinkButton>} />
       ) : (
         <>
-          <section className="mb-12 animate-fade-up [animation-delay:120ms]">
+          <section className="no-print mb-12 animate-fade-up [animation-delay:120ms]">
             <SectionTitle eyebrow="Interactive Trend Radar" title="Карта трендов" />
             <TrendRadar research={research} />
           </section>
 
           <section className="mb-12">
             <SectionTitle id="explorer" eyebrow="Trend Explorer" title="Каталог трендов" />
-            <TrendExplorer research={research} />
-          </section>
-
-          <section>
-            <SectionTitle eyebrow="Методология" title="Поисковая стратегия и ограничения" />
-            <div className="grid gap-4 md:grid-cols-2">
-              <Card className="p-5">
-                <h3 className="mb-3 text-base font-medium">Поисковые запросы</h3>
-                <ul className="space-y-2.5">
-                  {research.searchQueries.map((q) => (
-                    <li key={q.query} className="text-sm">
-                      <div className="text-xs text-ink-4">{q.angle}</div>
-                      <code className="break-words font-mono text-xs text-ink-2">{q.query}</code>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-4 border-t border-line pt-3 text-xs text-ink-4">
-                  Результатов поиска: {research.stats.rawResults} · дублей URL: {research.stats.duplicateUrls} · отброшено без подтверждённой ссылки: {research.stats.unverifiedDropped}
-                </div>
-              </Card>
-              <Card className="p-5">
-                <h3 className="mb-3 text-base font-medium">Ограничения исследования</h3>
-                <ul className="list-disc space-y-1.5 pl-4 text-sm text-ink-2 marker:text-ink-4">
-                  {research.limitations.map((l) => <li key={l}>{l}</li>)}
-                </ul>
-              </Card>
+            <div className="no-print"><TrendExplorer research={research} /></div>
+            <div className="hidden print:block">
+              {research.trends.map((t) => (
+                <article key={t.id} className="mb-4 break-inside-avoid space-y-2 border-t border-line pt-3">
+                  <h3 className="font-semibold">{t.name} · Trend Score {trendScore(t.scores)} / 100</h3>
+                  <p>{t.overview.description || t.shortDescription}</p>
+                  <p>Публикации · {trendSourceIds(research, t).join(", ")}</p>
+                  {t.productOpportunity && <>
+                    <p>Гипотеза · {t.productOpportunity.hypothesis}</p>
+                    <p>Проверка · {t.productOpportunity.quickTest}</p>
+                    <p>Метрика · {t.productOpportunity.successMetric}</p>
+                  </>}
+                </article>
+              ))}
             </div>
           </section>
         </>
       )}
+      {!research.evidence && !research.trends.length && research.sources.length > 0 && (
+        <Card className="p-5">
+          <h3 className="mb-3 text-base font-medium">Собранные публикации</h3>
+          <ul className="space-y-2 text-sm text-ink-2">
+            {research.sources.map((s) => (
+              <li key={s.id}>
+                {publicSourceUrl(s.url) ? (
+                  <a className="underline" href={publicSourceUrl(s.url)!} target="_blank" rel="noreferrer">{s.title}</a>
+                ) : s.title}
+                <span className="ml-2 text-ink-4">{s.sourceName} · {s.publishedAt ?? "дата не указана"}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+      <section>
+        <SectionTitle eyebrow="Методология" title="Поисковая стратегия и ограничения" />
+        <div className="grid gap-4 md:grid-cols-2">
+          <Card className="p-5">
+            <h3 className="mb-3 text-base font-medium">Поисковые запросы</h3>
+            <ul className="space-y-2.5">
+              {research.searchQueries.map((q) => (
+                <li key={q.query} className="text-sm">
+                  <div className="text-xs text-ink-4">{q.angle}</div>
+                  <code className="break-words font-mono text-xs text-ink-2">{q.query}</code>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 border-t border-line pt-3 text-xs text-ink-4">
+              Результатов поиска: {research.stats.rawResults} · дублей URL: {research.stats.duplicateUrls} · отброшено по критериям отбора: {research.stats.unverifiedDropped}
+            </div>
+          </Card>
+          <Card className="p-5">
+            <h3 className="mb-3 text-base font-medium">Ограничения исследования</h3>
+            <ul className="list-disc space-y-1.5 pl-4 text-sm text-ink-2 marker:text-ink-4">
+              {research.limitations.map((l) => <li key={l}>{l}</li>)}
+            </ul>
+          </Card>
+        </div>
+      </section>
     </div>
   );
 }
