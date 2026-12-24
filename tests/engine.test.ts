@@ -182,7 +182,7 @@ test("Search planning removes word-order duplicates and preserves distinct local
   const mock = t.mock.method(globalThis, "fetch", async () => chat({ queries }));
   const task = { ...input, brand: "", geography: "Норвегия", question: "Где в Норвегии растёт сеть зарядок?" };
   const plan = await planQueries(task, {}, "2026-12-23");
-  assert.deepEqual(plan, queries.filter((q) => q.angle !== "Повтор"));
+  assert.deepEqual(plan, queries.filter((q) => q.angle !== "Повтор").map((q) => ({ ...q, query: q.query.replace(/\s+/gu, " ") })));
   assert.equal(mock.mock.callCount(), 1);
   const trade = [
     { angle: "Экспорт Норвегии", query: "electric vehicle trade from Norway to Sweden" },
@@ -190,6 +190,23 @@ test("Search planning removes word-order duplicates and preserves distinct local
   ];
   mock.mock.mockImplementation(async () => chat({ queries: trade }));
   assert.deepEqual(await planQueries(task, {}, "2026-12-23"), trade);
+});
+
+test("Search planning removes API date filters from search text and requests local language", async (t) => {
+  const queries = [
+    { angle: "Спрос", query: "中国 零售 AI 2026 12 23" },
+    { angle: "Операции", query: "中国 门店 2026-06-26..2026-12-23" },
+    { angle: "Цены", query: "корма Россия 2026 12 2026 6" },
+    { angle: "Эффект", query: "中国 零售 2026..12" },
+    { angle: "Период", query: "корма Россия 2026 последние 180 дней .. дата сегодня" },
+  ];
+  const mock = t.mock.method(globalThis, "fetch", async () => chat({ queries }));
+  const china = { ...input, brand: "", geography: "Китай", question: "Как меняется применение AI в рознице Китая?" };
+  const plan = await planQueries(china, {}, "2026-12-23");
+  assert.deepEqual(plan.map((q) => q.query), ["中国 零售 AI 2026", "中国 门店 2026", "корма Россия 2026", "中国 零售 2026"]);
+  const body = JSON.parse(String(mock.mock.calls[0].arguments[1]?.body));
+  assert.match(body.messages[1].content, /первые 2 query пиши по-китайски/);
+  assert.doesNotMatch(body.messages[1].content, /2026-12-23/);
 });
 
 test("A request for measured outcomes reports the evidence gap after a successful search", async () => {

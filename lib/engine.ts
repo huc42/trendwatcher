@@ -25,13 +25,13 @@ type ModelContext = { signal?: AbortSignal; onUsage?: ResearchOptions["onUsage"]
 const day = (date: Date) => date.toISOString().slice(0, 10);
 const startDate = (end: string, days: number) => day(new Date(Date.parse(end) - days * 864e5));
 
-function brief(input: ResearchInput, asOf = day(new Date())) {
+function brief(input: ResearchInput, asOf = day(new Date()), forSearchPlan = false) {
   return [
     input.market ? `Рынок/категория: ${input.market}` : "Определи предмет исследования из вопроса.",
     input.brand ? `Бренд: ${input.brand}` : null,
     input.brandDescription ? `Позиционирование бренда: ${input.brandDescription}` : null,
     input.geography ? `География: ${input.geography}` : "Используй географию из вопроса. Если её нет, не ограничивай поиск одной страной и указывай регион каждого наблюдения.",
-    `Период: последние ${input.periodDays} дней (с ${startDate(asOf, input.periodDays)} по ${asOf})`,
+    forSearchPlan ? `Период публикаций фильтруется поисковым API отдельно. Ориентир для запроса: ${asOf.slice(0, 4)} год.` : `Период: последние ${input.periodDays} дней (с ${startDate(asOf, input.periodDays)} по ${asOf})`,
     input.audience ? `Целевая аудитория: ${input.audience}` : null,
     `Исследовательский вопрос: ${input.question}`,
   ]
@@ -51,17 +51,39 @@ function queryKey(query: string) {
   return words.sort().join(" ");
 }
 
+function localSearchLanguage(geography: string) {
+  if (/китай|china|中国|\bcn\b/iu.test(geography)) return "Для Китая первые 2 query пиши по-китайски (简体中文). Переведи на китайский термины предмета и используй разные ракурсы; общие слова: 中国, 市场, 统计, 企业. Английский и русский не считаются китайскими запросами. Остальные запросы могут быть на другом языке.";
+  if (/норвег|norway|norge/iu.test(geography)) return "Для Норвегии первые 2 query пиши по-норвежски (norsk bokmål). Переведи на норвежский термины предмета и используй разные ракурсы; общие слова: Norge, utvikling, statistikk, utfordringer. Английский не считается норвежским запросом. Остальные запросы могут быть на другом языке.";
+  if (/росси|russia/iu.test(geography)) return "Для России местный язык — русский. Напиши на нём минимум 2 запроса.";
+  return "Для неанглоязычного рынка напиши минимум 2 запроса на языке местных публикаций, а не на языке вопроса, если он отличается.";
+}
+
+function cleanSearchQuery(query: string) {
+  return query
+    .replace(/\b(20\d{2})[-./]\d{1,2}[-./]\d{1,2}\b/gu, "$1")
+    .replace(/\b(20\d{2})\s+\d{1,2}\s+\d{1,2}\b/gu, "$1")
+    .replace(/\b(20\d{2})\s+\d{1,2}\b/gu, "$1")
+    .replace(/\b(20\d{2})\.{2}\d{1,2}\b/gu, "$1")
+    .replace(/\b(20\d{2})\s*(?:\.\.|[–—-])\s*(20\d{2})\b/gu, "$1 $2")
+    .replace(/\b(20\d{2})(?:\s+\1)+\b/gu, "$1")
+    .replace(/(?:последние\s+\d+\s+дней|siste\s+\d+\s+dager)/giu, "")
+    .replace(/\.{2}\s*дата\s+сегодня/giu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
 export async function planQueries(input: ResearchInput, context: ModelContext, asOf: string) {
   const value = await callJson(
     {
       instructions:
         "Ты — исследователь рынка. Сформируй поисковую стратегию для веб-поиска. Для каждого ракурса выбирай термины отрасли и язык документов, которые ищешь. Запрос должен быть коротким, с названием категории и нужным географическим уточнением. При наличии бренда упоминай его только в 1–2 запросах. Если бренд не указан, исследуй рынок без привязки к компании. Во всех запросах учитывай исследовательский вопрос. Отвечай только JSON.",
-      input: `${brief(input, asOf)}
+      input: `${brief(input, asOf, true)}
 
 Сформируй ровно 6 поисковых запросов с разными целями. Каждый должен искать отдельный показатель, сегмент, механизм изменения или тип документа по задаче. Не трать два запроса на перестановку слов или пересказ одной темы тем же поисковым языком.
 Для широкого поиска трендов возьми несколько разных процессов или сегментов рынка. Для узкого вопроса сохрани предмет и раздели способы его проверки. Адаптируй ракурсы к отрасли. Ищи фактические изменения спроса или внедрения, их динамику и альтернативное объяснение, где это уместно.
 Оставь минимум один запрос на первичный документ с наблюдениями, например статистический ряд, отчёт оператора, полевое исследование или данные закупок. Если вопрос об эффекте, отдельно ищи замер с метрикой, сравнением и сроком. Включи ракурс, который может обнаружить ограничения или опровергнуть ожидаемый тренд.
-Для локального неанглоязычного рынка используй местный язык как минимум в двух запросах с разными целями. Для других языков выбирай отдельный источник или ракурс. Регуляторные документы, рекламные страницы и общие обзоры ищи только там, где они помогают ответить на вопрос.
+${localSearchLanguage(input.geography)} Для других языков выбирай отдельный источник или ракурс. Не подменяй рынок соседней страной. Регуляторные документы, рекламные страницы и общие обзоры ищи только там, где они помогают ответить на вопрос.
+Фильтр дат применяется поисковым API отдельно. Используй в запросе год, когда он полезен. При отсутствии бренда ищи категорию и не придумывай названия брендов. Не выдумывай названия источников или компаний ради запроса.
 Формат: {"queries":[{"angle":"<ракурс на русском>","query":"<поисковый запрос>"}]}`,
       maxTokens: 1200,
       ...context,
@@ -71,7 +93,7 @@ export async function planQueries(input: ResearchInput, context: ModelContext, a
         queries: z.array(z.object({ angle: z.string().trim().min(1), query: z.string().trim().min(1) })).min(1).max(6),
       }).parse(raw);
       const seen = new Set<string>();
-      const distinct = queries.filter(({ query }) => {
+      const distinct = queries.map(({ angle, query }) => ({ angle, query: cleanSearchQuery(query) })).filter(({ query }) => {
         const key = queryKey(query);
         if (!key || seen.has(key)) return false;
         seen.add(key);
