@@ -22,12 +22,17 @@ export function effectQualifiers(item: EffectEvidence) {
   return [effectScope[item.scope], effectMethod[item.method], effectProvenance[item.provenance]].join(" · ");
 }
 
-export function sourceDateLabel(source: Source) {
-  if (!source.publishedAt && !source.publishedOnPage) return "дата не указана";
+export function searchDateLabel(source: Source) {
+  if (!source.publishedAt) return "дата не указана";
   const label = source.verification === "demo" ? "дата демо-материала" : "дата в выдаче";
+  return `${label} ${fmtDate(source.publishedAt)}`;
+}
+
+export function sourceDateLabel(source: Source) {
+  if (!source.publishedOnPage) return searchDateLabel(source);
   return [
-    source.publishedAt && `${label} ${fmtDate(source.publishedAt)}`,
-    source.publishedOnPage && `дата в тексте страницы ${fmtDate(source.publishedOnPage)}`,
+    source.publishedAt && searchDateLabel(source),
+    `дата в тексте страницы ${fmtDate(source.publishedOnPage)}`,
   ].filter(Boolean).join(" · ");
 }
 

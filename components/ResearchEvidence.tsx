@@ -1,10 +1,10 @@
 "use client";
 import { useState } from "react";
-import { ChevronDown, ExternalLink, Search } from "lucide-react";
+import { CalendarDays, ChevronDown, ExternalLink, Search } from "lucide-react";
 import { Badge, Card, SectionTitle, Segmented, inputCls } from "./ui";
 import { EVIDENCE_TYPE_LABELS, fmtDate } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
-import { effectQualifiers, evidenceSummary, publicSourceUrl, sourceDateLabel, sourceMatches } from "@/lib/report";
+import { effectQualifiers, evidenceSummary, publicSourceUrl, searchDateLabel, sourceMatches } from "@/lib/report";
 import { FINDING_LABELS, type Research, type Source } from "@/lib/types";
 
 export function SourcePassage({ source }: { source: Source }) {
@@ -35,7 +35,7 @@ function Publication({ source }: { source: Source }) {
       <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
         <span className="font-mono font-medium text-accent-ink">{source.id}</span>
         <span>{href ? new URL(href).hostname.replace(/^www\./, "") : source.sourceName}</span>
-        <span>· {sourceDateLabel(source)}</span>
+        {(source.publishedAt || !source.publishedOnPage) && <span>· {searchDateLabel(source)}</span>}
         {source.addedPageExcerpt && <span>· добавлен текст страницы</span>}
         <span>· {source.geography || "регион не указан"}</span>
         <Badge className="bg-paper-2 text-ink-3">{EVIDENCE_TYPE_LABELS[source.evidenceType]}</Badge>
@@ -45,6 +45,15 @@ function Publication({ source }: { source: Source }) {
           {source.title}<ExternalLink className="ml-1 inline h-3.5 w-3.5" aria-hidden />
         </a>
       ) : <span className="font-medium">{source.title}</span>}
+      {source.publishedOnPage && (
+        <div className="mt-2">
+          <span className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg border border-accent/40 bg-accent-soft px-2.5 py-1 text-sm text-accent-ink">
+            <CalendarDays className="h-4 w-4 shrink-0" aria-hidden />
+            <span>Дата публикации на странице</span>
+            <time className="font-semibold tabular" dateTime={source.publishedOnPage}>{fmtDate(source.publishedOnPage)}</time>
+          </span>
+        </div>
+      )}
       <SourcePassage source={source} />
       {!source.excerpt && !source.evidenceQuote && <p className="mt-1 text-sm text-ink-3">Фрагмент недоступен.</p>}
     </article>
@@ -81,7 +90,7 @@ export function ResearchEvidence({ research }: { research: Research }) {
               <article key={index} className="space-y-1 break-inside-avoid border-t border-line pt-3">
                 <p className="text-sm text-ink-3">{effectQualifiers(item)}</p>
                 <p className="text-sm [overflow-wrap:anywhere]"><b>{item.result}</b> · {item.metric} · {item.stage} · {item.geography}</p>
-                <p className="text-sm text-ink-3">Период наблюдения · {item.period ?? "не указан в цитате"}</p>
+                <p className="text-sm text-ink-2"><span className="font-medium">Период замера</span> · {item.period ?? "не указан в цитате"}</p>
                 {source && <Publication source={source} />}
               </article>
             );
