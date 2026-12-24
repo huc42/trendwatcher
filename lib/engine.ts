@@ -383,6 +383,8 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
       ...(analysis.evidence.sufficiency === "insufficient" ? ["Не найдено пригодных цитат. Тренды и гипотезы по этим материалам не формируются."] : []),
       ...(unprocessed ? [`Модель пропустила публикаций при извлечении: ${unprocessed}. Они не подтверждают выводы.`] : []),
       ...(expansion?.attempted ? [`Tavily Extract вернул фрагменты для ${expansion.completed} из ${expansion.attempted} выбранных страниц.`] : []),
+      ...(expansion?.advancedAttempted ? [`Расширенное извлечение Tavily: ${expansion.advancedCompleted} из ${expansion.advancedAttempted} страниц; может расходовать дополнительные кредиты.`] : []),
+      ...(expansion?.advancedFailed ? ["Расширенное извлечение не удалось; для этой страницы использован фрагмент поиска."] : []),
       ...(expansion?.error ? ["Дополнительное извлечение было недоступно. Анализ использовал фрагменты поиска."] : []),
       ...(sources.some((s) => s.publishedOnPage && (s.publishedOnPage < from || s.publishedOnPage > to))
         ? ["Публикации с датой на странице за пределами окна сохранены для контекста и исключены из доказательств текущих трендов."] : []),

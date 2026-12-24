@@ -4,6 +4,7 @@ import { exactQuote, quoteCandidates, supportedWording, verifyEvidence } from ".
 import { consolidateObservations } from "../lib/analytics";
 import { measureRun } from "../lib/evaluation";
 import { EngineError } from "../lib/provider-http";
+import { expandEffectSources } from "../lib/effect-extraction";
 import { extractReviewPages } from "../lib/review-extraction";
 import { applyEnrichment, hitsToSources } from "../lib/sanitize";
 import { configuredSearchProviders, exa, searchWithFallback, tavily, type SearchProvider } from "../lib/search";
@@ -37,6 +38,53 @@ test("Targeted extraction is bounded, ignores unrelated URLs and preserves missi
   assert.equal(result.credits, 1);
   assert.deepEqual(result.pages.map((p) => p.quoteFound), [true, null]);
   assert.equal(result.pages[1].text, "");
+});
+
+test("Optional Advanced extraction retries only one unread search result", async (t) => {
+  process.env.TAVILY_API_KEY = "test-key";
+  process.env.EFFECT_PAGE_EXTRACT_ADVANCED = "1";
+  t.after(() => { process.env = { ...env }; });
+  const sources = hitsToSources(["first", "second"].map((name) => ({
+    url: `https://${name}.example/paper`, title: name, content: `${name} search fragment.`, publishedDate: null,
+  })), "q", "S");
+  const calls: { depth: string; urls: string[] }[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    calls.push({ depth: body.extract_depth, urls: body.urls });
+    return Response.json({ results: body.extract_depth === "basic"
+      ? [{ url: sources[1].url, raw_content: "Second page content." }]
+      : [{ url: sources[0].url, raw_content: "Original first page with measured results." }],
+    usage: { credits: 1 } });
+  });
+  const result = await expandEffectSources(sources, "measured results");
+  assert.deepEqual(calls, [
+    { depth: "basic", urls: sources.map((source) => source.url) },
+    { depth: "advanced", urls: [sources[0].url] },
+  ]);
+  assert.equal(result.completed, 2);
+  assert.equal(result.advancedAttempted, 1);
+  assert.equal(result.advancedCompleted, 1);
+  assert.ok(result.sources[0].excerpt?.includes("Original first page"));
+  assert.ok(result.sources[1].excerpt?.includes("Second page content"));
+});
+
+test("Advanced extraction failure keeps Basic content and search fragments", async (t) => {
+  process.env.TAVILY_API_KEY = "test-key";
+  process.env.EFFECT_PAGE_EXTRACT_ADVANCED = "1";
+  t.after(() => { process.env = { ...env }; });
+  const sources = hitsToSources(["first", "second"].map((name) => ({
+    url: `https://${name}.example/paper`, title: name, content: `${name} search fragment.`, publishedDate: null,
+  })), "q", "S");
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (body.extract_depth === "advanced") return Response.json({ error: "Unavailable" }, { status: 500 });
+    return Response.json({ results: [{ url: sources[1].url, raw_content: "Second page content." }] });
+  });
+  const result = await expandEffectSources(sources, "measured results");
+  assert.equal(result.advancedFailed, true);
+  assert.equal(result.completed, 1);
+  assert.equal(result.sources[0].excerpt, sources[0].excerpt);
+  assert.ok(result.sources[1].excerpt?.includes("Second page content"));
 });
 
 test("Indexed extraction keeps contiguous quotes local to a single source across languages", () => {

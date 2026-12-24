@@ -13,7 +13,7 @@ export function extractableUrl(source: Source) {
   return parsed.href;
 }
 
-export async function extractReviewPages(sources: Source[], query: string, signal?: AbortSignal) {
+export async function extractReviewPages(sources: Source[], query: string, signal?: AbortSignal, depth: "basic" | "advanced" = "basic") {
   const key = process.env.TAVILY_API_KEY?.trim();
   if (!key) throw new EngineError("NO_API_KEY", "Нет ключа Tavily.");
   if (sources.length < 1 || sources.length > 5 || !query.trim()) throw new Error("Invalid sample");
@@ -28,7 +28,7 @@ export async function extractReviewPages(sources: Source[], query: string, signa
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({
       urls, query: query.slice(0, 380), chunks_per_source: 3, format: "text",
-      extract_depth: "basic", include_usage: true, timeout: 12,
+      extract_depth: depth, include_usage: true, timeout: 12,
     }),
   }, { retries: 0, service: "Tavily Extract", timeoutMs: 20_000, signal });
   const parsed = z.object({

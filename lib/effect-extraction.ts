@@ -2,7 +2,7 @@ import "server-only";
 import { extractableUrl, extractReviewPages } from "./review-extraction";
 import type { Source } from "./types";
 
-/** At most one Basic extraction request per research, only from the search result set. */
+/** One Basic request; optional one-URL Advanced retry for a page Basic could not read. */
 export async function expandEffectSources(sources: Source[], question: string, signal?: AbortSignal) {
   const candidates = sources.map((source) => ({
     source,
@@ -23,10 +23,30 @@ export async function expandEffectSources(sources: Source[], question: string, s
   try {
     const result = await extractReviewPages(selected, question, signal);
     const pages = new Map(result.pages.filter((page) => page.text).map((page) => [page.id, page]));
+    let advancedAttempted = 0;
+    let advancedCompleted = 0;
+    let advancedFailed = false;
+    const missing = result.pages.find((page) => !page.text);
+    if (missing && process.env.EFFECT_PAGE_EXTRACT_ADVANCED === "1") {
+      const source = selected.find((item) => item.id === missing.id)!;
+      advancedAttempted = 1;
+      try {
+        const retry = await extractReviewPages([source], question, signal, "advanced");
+        const page = retry.pages[0];
+        if (page?.text) {
+          pages.set(page.id, page);
+          advancedCompleted = 1;
+        }
+      } catch {
+        signal?.throwIfAborted();
+        advancedFailed = true;
+      }
+    }
     return {
       completed: pages.size,
       attempted: selected.length,
       error: false,
+      advancedAttempted, advancedCompleted, advancedFailed,
       sources: sources.map((source) => {
         const page = pages.get(source.id);
         if (!page) return source;
