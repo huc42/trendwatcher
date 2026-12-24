@@ -56,6 +56,16 @@ test("Indexed extraction keeps contiguous quotes local to a single source across
   assert.equal(result.unprocessed, 1);
 });
 
+test("Search evidence excludes standalone headings, survey questions and clipped long fragments", () => {
+  const excerpt = "#### 1. Model API and Token Costs# ... Benchmark data shows enterprise API costs of $80,000 annually. Q23 Do you have a governance committee? State of the stack.";
+  const quotes = quoteCandidates(excerpt);
+  assert.deepEqual(quotes, ["Benchmark data shows enterprise API costs of $80,000 annually.", "State of the stack."]);
+  const long = "The platform's cost model includes " + "deployment and operational assumptions, ".repeat(9) + "but the comparison ends without a complete result";
+  assert.deepEqual(quoteCandidates(long), []);
+  const clipped = "A measured result from the same survey was published in 2026. " + "x".repeat(540);
+  assert.deepEqual(quoteCandidates(clipped), ["A measured result from the same survey was published in 2026."]);
+});
+
 test("Quotes must start and end on whole words, including when a valid match occurs later", () => {
   const phrase = "screened by one recruiter";
   assert.equal(exactQuote(phrase.slice(0, -1), phrase), undefined);

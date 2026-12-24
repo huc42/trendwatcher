@@ -10,18 +10,17 @@ export const normalizeExcerpt = (text: string) => text.replace(/\s+/gu, " ").tri
 export function quoteCandidates(excerpt: string) {
   const candidates: string[] = [];
   for (const sentence of normalizeExcerpt(excerpt).split(/\[?\.{3}\]?|…|(?<=[.!?;])\s+|(?<=[。！？；])|#{1,6}\s+/u)) {
-    let part = sentence.trim();
-    while (part.length > 260) {
-      const positions = [...part.slice(0, 260).matchAll(/[,，、:：]\s+/gu)]
-        .map((match) => match.index + match[0].length).filter((index) => index >= 60);
-      const cut = positions.at(-1);
-      if (!cut) break;
-      const quote = exactQuote(part.slice(0, cut), excerpt);
-      if (quote) candidates.push(quote);
-      part = part.slice(cut).trim();
-    }
+    const part = sentence.trim();
     const quote = exactQuote(part, excerpt);
-    if (quote) candidates.push(quote);
+    if (!quote) continue;
+    const at = excerpt.indexOf(quote);
+    const before = excerpt.slice(0, at);
+    const after = excerpt.slice(at + quote.length).trimStart();
+    // A section heading alone, or the tail of a clipped search excerpt, cannot support a finding.
+    const headingOnly = /(?:^|\s)#{1,6}\s*(?:\d+(?:\.\d+)*\.?\s*)?$/u.test(before) && /^(?:#{1,6}\s|\.{3}|…)/u.test(after);
+    const clippedTail = excerpt.length >= 590 && at + quote.length === excerpt.length && !/[.!?。！？]$/u.test(quote);
+    const questionOnly = /[?？]$/u.test(quote);
+    if (!headingOnly && !clippedTail && !questionOnly) candidates.push(quote);
   }
   return [...new Set(candidates)].slice(0, 16);
 }
