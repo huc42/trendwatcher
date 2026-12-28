@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "purpose": "Bounded paired search-only diagnostic, using the existing benchmark queries without publisher or URL hints.",
+  "casesSha256": "9a75605e2c583c10017ba1a7468d413f82ad79e4aea3ed013fdf5a894361d1dc",
+  "caseIds": ["fmcg-pet-food-ru", "hrtech-ats-agents", "retail-ai-cn"],
+  "startDate": "2025-12-22",
+  "endDate": "2026-12-22",
+  "maxResults": 6,
+  "retries": 0,
+  "providers": ["tavily", "exa"],
+  "maxExaReportedCostUsd": 0.12
+}

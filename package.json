@@ -14,7 +14,8 @@
     "benchmark:review": "node --import tsx scripts/review-benchmark.ts",
     "benchmark:replay": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/replay-benchmark.ts",
     "benchmark:extract": "node --env-file-if-exists=.env.local --conditions=react-server --import tsx scripts/extract-review.ts",
-    "benchmark:known-sources": "node --conditions=react-server --import tsx scripts/audit-known-sources.ts"
+    "benchmark:known-sources": "node --conditions=react-server --import tsx scripts/audit-known-sources.ts",
+    "benchmark:known-sources:live-search": "node --conditions=react-server --import tsx scripts/search-known-sources.ts"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.1.1",

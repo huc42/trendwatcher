@@ -15,7 +15,7 @@ export type ArchivedRun = {
   caseId: string;
   provider: string;
   status: string;
-  attempts: { query: string; hits: Hit[] }[];
+  attempts: { query: string; hits: Hit[]; error?: string | null }[];
   report: { sources: ReportSource[] } | null;
 };
 
@@ -36,7 +36,9 @@ export function auditKnownSources(anchors: KnownSource[], runs: ArchivedRun[]) {
       .filter((hit) => keys.has(normalizeUrl(hit.url)));
     const inReport = run.report?.sources.find((source) => source.url && keys.has(normalizeUrl(source.url))) ?? null;
     const candidateCount = inReport?.excerpt ? quoteCandidates(inReport.excerpt).length : null;
-    const stage = !matched.length ? "search_miss"
+    const searchFailures = run.attempts.filter((attempt) => !!attempt.error).length;
+    const stage = !matched.length && searchFailures === run.attempts.length ? "search_failed"
+      : !matched.length ? "search_miss"
       : run.status === "search_only" ? "search_only_hit"
       : !run.report ? "report_failed"
       : !inReport ? "post_search_drop"
@@ -45,6 +47,7 @@ export function auditKnownSources(anchors: KnownSource[], runs: ArchivedRun[]) {
       : "quoted";
     return {
       caseId: anchor.caseId, provider, anchorId: anchor.id, expectedUse: anchor.expectedUse, runStatus: run.status,
+      searchFailures, searchAttempts: run.attempts.length,
       searchFound: matched.length > 0, searchTextAvailable: matched.some((hit) => !!hit.content?.trim()),
       matchedUrls: [...new Set(matched.map((hit) => hit.url))],
       matchedQueries: [...new Set(matched.map((hit) => hit.query))],

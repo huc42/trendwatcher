@@ -41,3 +41,10 @@ test("search-only archives do not count as failed reports", () => {
   assert.equal(result.byProvider[0].reportsNotRun, 1);
   assert.equal(result.byProvider[0].reportsUnavailable, 0);
 });
+
+test("failed search calls are not counted as evidence of poor recall", () => {
+  const runs: ArchivedRun[] = [{ caseId: "case", provider: "a", status: "search_only", attempts: [{ query: "q", hits: [], error: "TIMEOUT" }], report: null }];
+  const result = auditKnownSources(anchors, runs);
+  assert.equal(result.rows[0].stage, "search_failed");
+  assert.equal(result.rows[0].searchFailures, 1);
+});
