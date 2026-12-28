@@ -104,6 +104,21 @@ test("Indexed extraction keeps contiguous quotes local to a single source across
   assert.equal(result.unprocessed, 1);
 });
 
+test("Effect questions retain a late dated comparison and verify its selected index", () => {
+  const lead = "The market overview describes retail operations. ".repeat(14);
+  const comparison = "截至2026年9月，试点覆盖11个仓库。单仓组货从4—5人投入一周，变为1—2人、耗时减半。";
+  const hit = { title: "Retail case", url: "https://example.org/case", content: lead + comparison,
+    publishedDate: "2026-11-28" };
+  const [ordinary] = hitsToSources([hit], "q", "S", "exa");
+  const [effect] = hitsToSources([hit], "q", "S", "exa", true);
+  assert.ok(!ordinary.excerpt?.includes(comparison));
+  assert.ok(effect.excerpt?.endsWith(ordinary.excerpt!));
+  assert.equal(quoteCandidates(effect.excerpt!, true)[0], comparison);
+  assert.equal(applyEnrichment({ items: [{ id: effect.id, quoteIndex: 0 }] }, [effect], true).sources[0].evidenceQuote, comparison);
+  const [gap] = hitsToSources([{ ...hit, content: lead + comparison.replace("。单仓", "。 … 单仓") }], "q", "S", "exa", true);
+  assert.equal(gap.excerpt, ordinary.excerpt);
+});
+
 test("Search evidence excludes standalone headings, survey questions and clipped long fragments", () => {
   const excerpt = "#### 1. Model API and Token Costs# ... Benchmark data shows enterprise API costs of $80,000 annually. Q23 Do you have a governance committee? State of the stack.";
   const quotes = quoteCandidates(excerpt);

@@ -6,9 +6,33 @@ export const UNTRUSTED_EVIDENCE =
 
 export const normalizeExcerpt = (text: string) => text.replace(/\s+/gu, " ").trim();
 
+const sentenceBoundary = /(?<=[.!?])\s+|(?<=[。！？])/u;
+const datedMonth = /\b20\d{2}[-/]\d{1,2}|\b20\d{2}\s*年\s*\d{1,2}\s*月|\b(?:January|February|March|April|May|June|July|August|September|October|November|December) 20\d{2}\b/iu;
+const beforeAfter = /(?:\bfrom\b|\bс\s+\d|从).{0,140}\d.{0,100}(?:\bto\b|\bдо\b|变为|缩短至|减少到).{0,40}\d/iu;
+
+/** Find a dated comparison in one contiguous provider fragment. A candidate still needs verification. */
+export function datedComparisonPassage(excerpt: string) {
+  for (const fragment of excerpt.split(/\[?\.{3}\]?|…|#{1,6}\s+/u)) {
+    const sentences = fragment.split(sentenceBoundary).map((text) => text.trim()).filter(Boolean);
+    for (const [index, sentence] of sentences.entries()) {
+      if (!/[.!?。！？]$/u.test(sentence) || !beforeAfter.test(sentence)) continue;
+      const previous = sentences[index - 1];
+      // Take the literal span, including the original separator between sentences.
+      const start = datedMonth.test(sentence) ? sentence : previous && datedMonth.test(previous) ? previous : null;
+      if (!start) continue;
+      const offset = fragment.indexOf(start);
+      const end = fragment.indexOf(sentence, offset);
+      const quote = exactQuote(fragment.slice(offset, end + sentence.length), excerpt);
+      if (quote) return quote;
+    }
+  }
+}
+
 // Keep verbatim passages on the server. An index is local to one publication.
-export function quoteCandidates(excerpt: string) {
+export function quoteCandidates(excerpt: string, measuredEffect = false) {
   const candidates: string[] = [];
+  const comparison = measuredEffect ? datedComparisonPassage(excerpt) : undefined;
+  if (comparison) candidates.push(comparison);
   for (const sentence of normalizeExcerpt(excerpt).split(/\[?\.{3}\]?|…|(?<=[.!?;])\s+|(?<=[。！？；])|#{1,6}\s+/u)) {
     const part = sentence.trim();
     const quote = exactQuote(part, excerpt);

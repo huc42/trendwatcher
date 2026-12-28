@@ -4,7 +4,7 @@
  * all cross-references (trend → observation → source) point at existing ids, scores clamped 0–100.
  */
 import { z } from "zod";
-import { exactQuote, normalizeExcerpt, quoteCandidates, supportedWording, verifyEvidence } from "./evidence";
+import { datedComparisonPassage, exactQuote, normalizeExcerpt, quoteCandidates, supportedWording, verifyEvidence } from "./evidence";
 import { capEvidenceScore, consolidateObservations, splitObservations } from "./analytics";
 import {
   CampaignConceptSchema,
@@ -55,7 +55,7 @@ const hostOf = (u: string) => {
  * Converts raw search-API hits into Sources. URLs and dates come ONLY from the search API;
  * the model later adds summaries and classification but can never introduce a URL or a date.
  */
-export function hitsToSources(hits: { title: string; url: string; content: string; publishedDate: string | null }[], query: string, idPrefix: string, searchProvider?: string): Source[] {
+export function hitsToSources(hits: { title: string; url: string; content: string; publishedDate: string | null }[], query: string, idPrefix: string, searchProvider?: string, measuredEffect = false): Source[] {
   const out: Source[] = [];
   hits.forEach((h, i) => {
     let url: string;
@@ -69,7 +69,10 @@ export function hitsToSources(hits: { title: string; url: string; content: strin
     if (!/^https?:/.test(url)) return;
     // Pages of search/data vendors describe the tool, not the market.
     if (/(^|\.)(tavily\.com|google\.com|bing\.com)$/.test(new URL(url).hostname)) return;
-    const excerpt = normalizeExcerpt(h.content).slice(0, 600);
+    const text = normalizeExcerpt(h.content);
+    const lead = text.slice(0, 600);
+    const comparison = measuredEffect && text.length > lead.length ? datedComparisonPassage(text.slice(0, 6000)) : undefined;
+    const excerpt = comparison && !lead.includes(comparison) ? `${comparison} … ${lead}` : lead;
     out.push({
       id: `${idPrefix}${i + 1}`,
       title: h.title.slice(0, 140) || hostOf(url),
@@ -104,7 +107,7 @@ const RawEnrich = z.object({
 });
 
 /** Applies the model's per-source enrichment; unknown ids are ignored, irrelevant sources dropped. */
-export function applyEnrichment(raw: unknown, sources: Source[]) {
+export function applyEnrichment(raw: unknown, sources: Source[], measuredEffect = false) {
   const arr = Array.isArray((raw as { items?: unknown[] })?.items) ? (raw as { items: unknown[] }).items : Array.isArray(raw) ? raw : [];
   const byId = new Map<string, z.infer<typeof RawEnrich>>();
   for (const item of arr) {
@@ -127,7 +130,7 @@ export function applyEnrichment(raw: unknown, sources: Source[]) {
             summary: e.summary.slice(0, 450) || s.summary,
             evidenceQuote: e.quoteIndex === undefined
               ? exactQuote(e.quote ?? "", s.excerpt ?? "")
-              : e.quoteIndex === null ? undefined : quoteCandidates(s.excerpt ?? "")[e.quoteIndex],
+              : e.quoteIndex === null ? undefined : quoteCandidates(s.excerpt ?? "", measuredEffect)[e.quoteIndex],
             signal: e.signal.slice(0, 150) || "Описание сигнала недоступно.",
             evidenceType: e.evidenceType,
             originHint: e.originHint?.slice(0, 120) ?? null,
