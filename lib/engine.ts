@@ -120,7 +120,7 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
     const chunk = sources.slice(i, i + 8);
     const list = JSON.stringify(chunk.map((s) => ({
       id: s.id, title: s.title, host: s.sourceName, date: s.publishedAt,
-      passages: quoteCandidates(s.excerpt ?? "", asksAboutMeasuredEffect(input.question)).map((text, index) => ({ index, text })),
+      passages: quoteCandidates(s.excerpt ?? "").map((text, index) => ({ index, text })),
     })));
     const r = await callJson(
       {
@@ -131,7 +131,7 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
         maxTokens: 3000,
         ...context,
       },
-      (raw) => applyEnrichment(z.object({ items: z.array(z.unknown()).min(1) }).parse(raw), chunk, asksAboutMeasuredEffect(input.question)),
+      (raw) => applyEnrichment(z.object({ items: z.array(z.unknown()).min(1) }).parse(raw), chunk),
     );
     out.push(...r.sources);
     irrelevant += r.irrelevant;

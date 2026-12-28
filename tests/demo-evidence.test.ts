@@ -74,17 +74,6 @@ test("Measurement must be literal and the complete observation period must fit w
   assert.equal(reviewEffects([current], sources, { ...window, from: "2026-10-15" }).measurements[0].scope, "uncertain");
 });
 
-test("Chinese observation month is checked against the window, not the publication date", () => {
-  const quote = "截至2026年9月，中国门店完成试点。单仓组货工时从10小时缩短到5小时。";
-  const source = { ...hitsToSources([{ title: "Case", url: "https://example.org/case", content: quote,
-    publishedDate: "2026-10-01" }], "q", "S")[0], id: "cn", evidenceQuote: quote };
-  const proposal = { sourceId: "cn", stage: "单仓组货", geography: "中国门店", metric: "工时",
-    result: "5小时", period: "2026年9月", method: "operator_report", provenance: "primary" };
-  assert.equal(reviewEffects([proposal], [source], { from: "2026-01-01", to: "2026-12-22" }).measurements[0].scope, "in_window");
-  assert.equal(reviewEffects([proposal], [source], { from: "2026-10-01", to: "2026-12-22" }).measurements[0].scope, "historical");
-  assert.equal(reviewEffects([{ ...proposal, period: "2026年13月" }], [source], { from: "2026-01-01", to: "2026-12-22" }).measurements[0].scope, "uncertain");
-});
-
 test("Missing measurements are filtered from contradictions while an actual disagreement remains", () => {
   const evidence = verifyEvidence({ contradictions: [
     { issue: "отсутствие измерения эффекта по разным этапам", sourceIds: ["guide", "survey"] },

@@ -7,27 +7,9 @@ export const UNTRUSTED_EVIDENCE =
 export const normalizeExcerpt = (text: string) => text.replace(/\s+/gu, " ").trim();
 
 // Keep verbatim passages on the server. An index is local to one publication.
-export function quoteCandidates(excerpt: string, preferMeasurements = false) {
+export function quoteCandidates(excerpt: string) {
   const candidates: string[] = [];
-  const sentences = normalizeExcerpt(excerpt).split(/\[?\.{3}\]?|…|(?<=[.!?;])\s+|(?<=[。！？；])|#{1,6}\s+/u);
-  if (preferMeasurements) {
-    // Preserve a date and the immediately following result as one verbatim passage.
-    // Search highlights often put the measured result after a dated scope sentence.
-    const datedPairs: { quote: string; score: number }[] = [];
-    for (let i = 0; i + 1 < sentences.length; i++) {
-      const left = sentences[i].trim();
-      const right = sentences[i + 1].trim();
-      if (!/20\d{2}(?:年|[-/]|\b)/u.test(left) || !/\d|[一二三四五六七八九十]成/u.test(right)) continue;
-      const at = excerpt.indexOf(left);
-      const next = at < 0 ? -1 : excerpt.indexOf(right, at + left.length);
-      if (next < 0 || next - at - left.length > 4) continue;
-      const quote = exactQuote(excerpt.slice(at, next + right.length), excerpt);
-      if (quote) datedPairs.push({ quote, score: /减少|提升|缩短|下降|增加|节省|reduce|increase|improv/iu.test(right) ? 1 : 0 });
-    }
-    datedPairs.sort((a, b) => b.score - a.score);
-    candidates.push(...datedPairs.slice(0, 3).map((item) => item.quote));
-  }
-  for (const sentence of sentences) {
+  for (const sentence of normalizeExcerpt(excerpt).split(/\[?\.{3}\]?|…|(?<=[.!?;])\s+|(?<=[。！？；])|#{1,6}\s+/u)) {
     const part = sentence.trim();
     const quote = exactQuote(part, excerpt);
     if (!quote) continue;

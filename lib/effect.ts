@@ -19,16 +19,6 @@ function boundedPeriod(text: string): [string, string] | undefined {
   }
   const year = text.match(/^\d{4}$/)?.[0];
   if (year) return [`${year}-01-01`, `${year}-12-31`];
-  const chinese = text.match(/^(\d{4})年(?:(\d{1,2})月)?$/u);
-  if (chinese) {
-    const [, year, month] = chinese;
-    if (!month) return [`${year}-01-01`, `${year}-12-31`];
-    const numericMonth = Number(month);
-    if (numericMonth < 1 || numericMonth > 12) return;
-    const first = `${year}-${month.padStart(2, "0")}-01`;
-    const last = new Date(Date.UTC(Number(year), numericMonth, 0)).toISOString().slice(0, 10);
-    return [first, last];
-  }
   const monthYear = text.match(/^(January|February|March|April|May|June|July|August|September|October|November|December) (\d{4})$/i);
   if (!monthYear) return;
   const start = new Date(`1 ${monthYear[1]} ${monthYear[2]} 00:00:00 GMT`);
@@ -46,8 +36,6 @@ function scopeOf(period: string | null, window: ResearchWindow): EffectEvidence[
 
 function literalInQuote(value: string, quote: string) {
   // Geography and numeric values must match complete terms in the same quote.
-  // Han text has no whitespace word boundaries; an exact substring is the useful literal test.
-  if (/\p{Script=Han}/u.test(value)) return quote.includes(value);
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?<![\\p{L}\\p{N}.,])${escaped}(?![\\p{L}\\p{N}]|[.,]\\d)`, "iu").test(quote);
 }
@@ -64,7 +52,7 @@ export function reviewEffects(raw: unknown, sources: Source[], window: ResearchW
     const quote = source?.evidenceQuote;
     if (!quote || !/\d/u.test(item.result)) continue;
     if (![item.stage, item.geography, item.metric, item.result].every((field) => literalInQuote(field, quote))) continue;
-    const period = item.period && quote.includes(item.period) ? item.period : null;
+    const period = item.period && literalInQuote(item.period, quote) ? item.period : null;
     if (measurements.some((m) => m.sourceId === item.sourceId && m.metric === item.metric && m.result === item.result)) continue;
     const scope = scopeOf(period, window);
     const pageDate = source.publishedOnPage;
