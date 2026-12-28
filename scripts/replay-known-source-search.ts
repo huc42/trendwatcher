@@ -36,10 +36,11 @@ async function main() {
     readFile(archivePath), readFile("evaluation/known-source-live-plan.json"), readFile("evaluation/cases.json"),
   ]);
   const sha256 = (value: Buffer) => createHash("sha256").update(value).digest("hex");
-  const archive = archiveSchema.parse(JSON.parse(bytes.toString("utf8")));
+  const rawArchive = JSON.parse(bytes.toString("utf8"));
+  const archive = archiveSchema.parse(rawArchive);
   if (archive.plan.sha256 !== sha256(planBytes) || archive.casesSha256 !== sha256(casesBytes) ||
       archive.conditions.casesSha256 !== archive.casesSha256 ||
-      JSON.stringify(archive.conditions) !== JSON.stringify(JSON.parse(planBytes.toString("utf8"))))
+      JSON.stringify(rawArchive.conditions) !== JSON.stringify(JSON.parse(planBytes.toString("utf8"))))
     throw new Error("Search plan or case dataset mismatch");
   const scenario = cases.find((item) => item.id === caseId);
   const matching = archive.runs.filter((run) => run.caseId === caseId && run.provider === providerId);
