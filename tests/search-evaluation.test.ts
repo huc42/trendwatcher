@@ -104,6 +104,18 @@ test("Indexed extraction keeps contiguous quotes local to a single source across
   assert.equal(result.unprocessed, 1);
 });
 
+test("Measurement extraction preserves adjacent Chinese date and result without inventing text", () => {
+  const excerpt = "概览市场表现。 截至2026年9月，中国门店完成试点。单仓组货工时从10小时缩短到5小时。 后续计划另行公布。";
+  const passages = quoteCandidates(excerpt, true);
+  assert.equal(passages[0], "截至2026年9月，中国门店完成试点。单仓组货工时从10小时缩短到5小时。");
+  const source = hitsToSources([{ url: "https://example.org/case", title: "Case", content: excerpt,
+    publishedDate: "2026-10-01" }], "q", "S");
+  const result = applyEnrichment({ items: [{ id: "S1", quoteIndex: 0, relevant: true, sourceName: "Publisher",
+    summary: "Summary", signal: "Signal", evidenceType: "report", geography: "中国门店" }] }, source, true);
+  assert.equal(result.sources[0].evidenceQuote, passages[0]);
+  assert.ok(excerpt.includes(passages[0]));
+});
+
 test("Search evidence excludes standalone headings, survey questions and clipped long fragments", () => {
   const excerpt = "#### 1. Model API and Token Costs# ... Benchmark data shows enterprise API costs of $80,000 annually. Q23 Do you have a governance committee? State of the stack.";
   const quotes = quoteCandidates(excerpt);
