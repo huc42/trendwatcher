@@ -217,6 +217,9 @@ test("A request for measured outcomes reports the evidence gap after a successfu
   assert.ok(report.sources.some((source) => source.evidenceQuote));
   assert.deepEqual(report.evidence?.effectReview?.measurements, []);
   assert.equal(report.trends.length, 0);
+  assert.ok(report.evidence?.findings.every((finding) => finding.kind === "reported_fact"));
+  assert.ok(report.sources.every((source) => source.summary === (source.excerpt ?? "") &&
+    source.signal === "Измеренный эффект в заданном периоде не подтверждён."));
   assert.notEqual(report.evidence?.sufficiency, "corroborated");
   assert.match(report.executiveSummary, /не найдено измерений эффекта/);
   assert.ok(ResearchSchema.safeParse(report).success);

@@ -349,10 +349,13 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     !analysis.evidence.effectReview.measurements.some((item) => item.scope === "in_window");
   if (missingEffect) {
     analysis.trends = [];
-    analysis.evidence.findings = analysis.evidence.findings.filter((finding) => finding.kind !== "interpretation");
+    analysis.evidence.findings = analysis.evidence.findings.filter((finding) => finding.kind === "reported_fact");
     if (analysis.evidence.sufficiency === "corroborated") analysis.evidence.sufficiency = "limited";
-    analysis.limitations.push("Для вопроса об эффекте тренды и интерпретации требуют измерений с указанной географией и периодом в выбранном окне.");
+    analysis.limitations.push("Для вопроса об эффекте тренды, интерпретации и гипотезы требуют измерений с указанной географией и периодом в выбранном окне. Модельные пересказы источников скрыты; проверяйте дословные цитаты.");
   }
+  const reportSources = missingEffect ? sources.map((source) => ({
+    ...source, summary: source.excerpt ?? "", signal: "Измеренный эффект в заданном периоде не подтверждён.",
+  })) : sources;
   const reprints = analysis.observations.reduce((a, o) => a + o.sourceIds.length - 1, 0);
   emit({ type: "stage", stage: "cluster", status: "done", detail: `${analysis.observations.length} наблюдений · ${reprints} перепечаток · ${analysis.trends.length} трендов` });
   emit({ type: "stage", stage: "score", status: "done", detail: analysis.trends.length ? "Trend Score рассчитан программно по 5 компонентам" : "Недостаточно доказательств для трендов" });
@@ -375,7 +378,7 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     title: analysis.title || [input.brand, input.market].filter(Boolean).join(": ") || input.question,
     executiveSummary: summary,
     searchQueries: queries,
-    sources,
+    sources: reportSources,
     observations: analysis.observations,
     trends: analysis.trends.map((t) => ({ ...t, campaigns: [] })),
     limitations: [
