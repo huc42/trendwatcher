@@ -1,60 +1,26 @@
 "use client";
 import { researchTopic } from "@/lib/types";
-import { hrtechExampleHref, researchHref } from "@/lib/routes";
+import { researchHref } from "@/lib/routes";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { ArrowRight, FileSearch, FlaskConical, Layers, Lightbulb, Megaphone, Plus } from "lucide-react";
-import { Button, Card, LinkButton, PriorityBadge } from "@/components/ui";
-import { EvidenceFunnel } from "@/components/EvidenceFunnel";
-import { buildDemoResearch } from "@/lib/demo";
-import { store, useResearches } from "@/lib/store";
+import { ArrowRight, Plus } from "lucide-react";
+import { Card, LinkButton, PriorityBadge } from "@/components/ui";
+import { useResearches } from "@/lib/store";
 import { fmtDate, researchKpis, trendScore } from "@/lib/analytics";
 
-const STEPS = [
-  { icon: FileSearch, title: "Signal", text: "Поисковые запросы по вашей задаче с учётом периода и географии." },
-  { icon: Layers, title: "Evidence", text: "Публикации группируются в независимые наблюдения; перепечатки не считаются доказательствами." },
-  { icon: Lightbulb, title: "Insight", text: "Trend Score по 5 компонентам и продуктовая гипотеза с быстрым тестом и метрикой." },
-  { icon: Megaphone, title: "Campaign", text: "Концепция кампании, привязанная к фактам: Big Idea, слоган, креативы, A/B-тест, KPI." },
-];
-
 export default function Overview() {
-  const router = useRouter();
   const { ready, list } = useResearches();
   const latest = list[0];
-  const demo = () => {
-    const r = buildDemoResearch();
-    store.save(r);
-    router.push(researchHref(r.id));
-  };
   return (
     <div>
-      <section className="mb-12 grid items-center gap-10 pt-2 lg:grid-cols-[1.15fr_1fr] lg:pt-4 [&>*]:min-w-0">
-        <div className="animate-fade-up">
-          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-xs text-ink-3">
-            <span className="h-1.5 w-1.5 rounded-full bg-accent" aria-hidden /> AI Research Workspace
-          </div>
-          <h1 className="max-w-3xl font-serif text-3xl font-semibold text-balance sm:text-4xl">Исследуйте рынки и проверяйте гипотезы</h1>
-          <p className="mt-4 max-w-xl text-md text-ink-3">Задайте вопрос о рынке, технологии или компании. Trendwatcher найдёт публикации, покажет цитаты для проверки выводов и предложит продуктовые эксперименты.</p>
+      <section className="mb-12 max-w-3xl pt-4 sm:pt-8">
+        <div>
+          <h1 className="font-serif text-3xl font-semibold text-balance sm:text-4xl">Ищите точки роста на российском рынке</h1>
+          <p className="mt-4 max-w-xl text-md text-ink-3">Задайте продуктовый вопрос. Trendwatcher соберёт данные о России, покажет источники выводов и предложит, как проверить гипотезы.</p>
           <div className="mt-7 grid gap-2 sm:flex sm:flex-wrap sm:gap-3">
             <LinkButton href="/new" variant="primary" size="lg"><Plus className="h-4 w-4" aria-hidden /> Новое исследование</LinkButton>
-            <LinkButton href={hrtechExampleHref} size="lg"><FileSearch className="h-4 w-4" aria-hidden /> Проверенный пример HRTech</LinkButton>
-            <Button size="lg" onClick={demo}><FlaskConical className="h-4 w-4" aria-hidden /> <span className="sm:hidden">Демо-исследование</span><span className="hidden sm:inline">Демо на синтетических данных</span></Button>
+            <LinkButton href="/new?case=challenge" size="lg">Заполнить на примере Challenge</LinkButton>
           </div>
         </div>
-        <EvidenceFunnel />
-      </section>
-
-      <section className="stagger mb-12 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {STEPS.map(({ icon: Icon, title, text }, i) => (
-          <Card key={title} className="relative p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <div className="grid h-9 w-9 place-items-center rounded-lg bg-paper-2 text-ink-2"><Icon className="h-4 w-4" /></div>
-              <span className="font-mono text-micro text-ink-4">0{i + 1}</span>
-            </div>
-            <div className="font-serif text-lg font-semibold">{title}</div>
-            <p className="mt-1 text-sm leading-relaxed text-ink-3">{text}</p>
-          </Card>
-        ))}
       </section>
 
       {ready && latest && (

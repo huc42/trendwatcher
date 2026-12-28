@@ -107,7 +107,7 @@ const RawEnrich = z.object({
 });
 
 /** Applies the model's per-source enrichment; unknown ids are ignored, irrelevant sources dropped. */
-export function applyEnrichment(raw: unknown, sources: Source[], measuredEffect = false) {
+export function applyEnrichment(raw: unknown, sources: Source[], measuredEffect = false, russianMarket = false) {
   const arr = Array.isArray((raw as { items?: unknown[] })?.items) ? (raw as { items: unknown[] }).items : Array.isArray(raw) ? raw : [];
   const byId = new Map<string, z.infer<typeof RawEnrich>>();
   for (const item of arr) {
@@ -130,7 +130,7 @@ export function applyEnrichment(raw: unknown, sources: Source[], measuredEffect 
             summary: e.summary.slice(0, 450) || s.summary,
             evidenceQuote: e.quoteIndex === undefined
               ? exactQuote(e.quote ?? "", s.excerpt ?? "")
-              : e.quoteIndex === null ? undefined : quoteCandidates(s.excerpt ?? "", measuredEffect)[e.quoteIndex],
+              : e.quoteIndex === null ? undefined : quoteCandidates(s.excerpt ?? "", measuredEffect, russianMarket)[e.quoteIndex],
             signal: e.signal.slice(0, 150) || "Описание сигнала недоступно.",
             evidenceType: e.evidenceType,
             originHint: e.originHint?.slice(0, 120) ?? null,

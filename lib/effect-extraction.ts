@@ -3,12 +3,13 @@ import { extractableUrl, extractReviewPages } from "./review-extraction";
 import type { Source } from "./types";
 
 /** One Basic request; optional one-URL Advanced retry for a page Basic could not read. */
-export async function expandEffectSources(sources: Source[], question: string, signal?: AbortSignal) {
+export async function expandEffectSources(sources: Source[], question: string, signal?: AbortSignal, russianMarket = false) {
   const candidates = sources.map((source) => ({
     source,
     url: extractableUrl(source),
+    studyHint: russianMarket && /(?:провели|провел[аи]?|проведён|охвативш).{0,80}(?:исследован|опрос|компани|респондент)/iu.test(source.excerpt ?? ""),
     metricHint: /\d\s*%|\d\s*(?:hours?|days?|minutes?|час|минут|дн)/iu.test(source.excerpt ?? ""),
-  })).sort((a, b) => Number(b.metricHint) - Number(a.metricHint));
+  })).sort((a, b) => Number(b.studyHint) - Number(a.studyHint) || Number(b.metricHint) - Number(a.metricHint));
   const hosts = new Set<string>();
   const selected: Source[] = [];
   for (const { source, url } of candidates) {
@@ -57,7 +58,9 @@ export async function expandEffectSources(sources: Source[], question: string, s
           publishedOnPage: page.publishedOnPage ?? undefined,
           addedPageExcerpt: true,
           // Keep the search fragment and put an explicit boundary between fragments.
-          excerpt: excerpt && excerpt !== added ? `${excerpt} … ${added}` : added,
+          excerpt: excerpt && excerpt !== added
+            ? russianMarket ? `${added} … ${excerpt}` : `${excerpt} … ${added}`
+            : added,
         };
       }),
     };

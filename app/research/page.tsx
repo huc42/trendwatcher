@@ -24,6 +24,8 @@ function Dashboard() {
     return <EmptyState icon={<SearchX className="h-5 w-5" />} title="Исследование не найдено" text="Возможно, оно было удалено или сохранено в другом браузере. Исследования хранятся локально в вашем браузере." action={<LinkButton href="/new" variant="primary">Новое исследование</LinkButton>} />;
 
   const k = researchKpis(research);
+  const russianResearch = research.searchQueries.some((q) => q.scope === "russia");
+  const productTests = research.productTests ?? [];
   const kpis = [
     { label: "Тренды", value: k.trends, icon: TrendingUp, hint: "Кандидаты для дальнейшей проверки" },
     { label: "Публикации", value: k.publications, icon: FileText, hint: `Уникальные после удаления дублей URL; в трендах — ${k.publicationsInTrends}` },
@@ -36,7 +38,7 @@ function Dashboard() {
     <div className="[overflow-wrap:anywhere]">
       <ResearchHeader research={research} />
 
-      <section aria-label="Ключевые показатели" className="mb-12">
+      {!russianResearch && <section aria-label="Ключевые показатели" className="mb-12">
         <Card className="stagger grid grid-cols-2 overflow-hidden md:grid-cols-5">
           {kpis.map(({ label, value, icon: Icon, hint }, i) => (
             <div
@@ -57,7 +59,28 @@ function Dashboard() {
           ))}
         </Card>
         <p className="mt-2 text-xs text-ink-4 md:hidden">Пять публикаций об одном исследовании — одно независимое наблюдение; перепечатки не усиливают тренд.</p>
-      </section>
+      </section>}
+
+      {productTests.length > 0 && (
+        <section className="mb-10" aria-label="Что проверить в продукте">
+          <SectionTitle title="Что проверить в продукте" />
+          <div className="grid gap-3">
+            {productTests.map((idea, i) => (
+              <Card key={i} className="p-5">
+                <h3 className="font-medium">{idea.solution}</h3>
+                <p className="mt-1 text-sm text-ink-3">{idea.hypothesis}</p>
+                <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+                  <div><dt className="font-medium">Проверка</dt><dd className="mt-1 text-ink-3">{idea.quickTest}</dd></div>
+                  <div><dt className="font-medium">Метрика</dt><dd className="mt-1 text-ink-3">{idea.successMetric}</dd></div>
+                </dl>
+                <a className="mt-3 inline-block text-sm text-accent-ink underline underline-offset-2" href="#evidence">
+                  Доказательства · {idea.sourceIds.join(", ")}
+                </a>
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
 
       <ResearchEvidence key={research.id} research={research} />
 
@@ -65,10 +88,10 @@ function Dashboard() {
         <EmptyState icon={<AlertCircle className="h-5 w-5" />} title="Тренды не сформированы" text="Найденных публикаций оказалось недостаточно для выделения трендов. Попробуйте расширить период или географию." action={<LinkButton href={reviseHref(research.id)} variant="primary">Изменить запрос</LinkButton>} />
       ) : (
         <>
-          <section className="no-print mb-12 animate-fade-up [animation-delay:120ms]">
+          {!russianResearch && <section className="no-print mb-12 animate-fade-up [animation-delay:120ms]">
             <SectionTitle eyebrow="Interactive Trend Radar" title="Карта трендов" />
             <TrendRadar research={research} />
-          </section>
+          </section>}
 
           <section className="mb-12">
             <SectionTitle id="explorer" eyebrow="Trend Explorer" title="Каталог трендов" />

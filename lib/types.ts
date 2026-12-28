@@ -46,6 +46,7 @@ export const SourceSchema = z.object({
   verification: z.enum(["verified", "unverified", "demo"]),
   query: z.string().nullable().optional(),
   searchProvider: z.string().optional(),
+  marketRelevance: z.enum(["russia", "international", "unconfirmed"]).optional(),
   excerpt: z.string().optional(),
   evidenceQuote: z.string().optional(),
   publishedOnPage: z.iso.date().optional(),
@@ -87,6 +88,11 @@ export const ProductOpportunitySchema = z.object({
   risks: z.array(z.string()),
 });
 export type ProductOpportunity = z.infer<typeof ProductOpportunitySchema>;
+export const ProductTestSchema = ProductOpportunitySchema.pick({
+  solution: true, hypothesis: true, quickTest: true, successMetric: true,
+}).extend({
+  sourceIds: z.array(z.string().min(1)).min(1).max(4),
+});
 
 export const CampaignConceptSchema = z.object({
   id: z.string(),
@@ -177,10 +183,12 @@ export const ResearchSchema = z.object({
   evidence: ResearchEvidenceSchema.optional(),
   title: z.string(),
   executiveSummary: z.string(),
-  searchQueries: z.array(z.object({ angle: z.string(), query: z.string() })),
+  searchQueries: z.array(z.object({ angle: z.string(), query: z.string(),
+    scope: z.enum(["russia", "international"]).optional() })),
   sources: z.array(SourceSchema),
   observations: z.array(ObservationSchema),
   trends: z.array(TrendSchema),
+  productTests: z.array(ProductTestSchema).max(2).optional(),
   limitations: z.array(z.string()),
   stats: z.object({
     rawResults: z.number(), // publications returned by search before dedup

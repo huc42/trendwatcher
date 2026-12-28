@@ -1,6 +1,8 @@
 "use client";
-import { hrtechExampleHref, researchHref } from "@/lib/routes";
+import { researchHref } from "@/lib/routes";
 import { findResearchExample } from "@/lib/research-example";
+import { challengeInput } from "@/lib/challenge-case";
+import { RUSSIA } from "@/lib/russia-market";
 import { HAS_BACKEND, STATUS_TEXT, apiUrl, fetchStatus, liveHeaders, type ServiceStatus } from "@/lib/api";
 import { LiveAccess } from "@/components/LiveAccess";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -28,8 +30,8 @@ const STAGES: { id: StageId; label: string; hint: string }[] = [
   { id: "extract", label: "Извлечение и классификация", hint: "Фрагменты и дословные цитаты доступных публикаций" },
   { id: "cluster", label: "Кластеризация и перепечатки", hint: "Публикации → независимые наблюдения → тренды" },
   { id: "score", label: "Проверка доказательств и скоринг", hint: "5 компонентов, итог рассчитывается программно" },
-  { id: "creative", label: "Гипотезы и кампании", hint: "Продуктовая гипотеза и концепция кампании для каждого тренда" },
-  { id: "report", label: "Формирование отчёта", hint: "Сохранение результата и переход к дашборду" },
+  { id: "creative", label: "Продуктовые гипотезы", hint: "Варианты проверки роста продукта" },
+  { id: "report", label: "Формирование отчёта", hint: "Сохранение результата в истории" },
 ];
 
 type StageState = Record<StageId, { status: "idle" | "running" | "done" | "error"; detail?: string }>;
@@ -39,10 +41,11 @@ export default function ResearchStudio() {
   return <Suspense fallback={<PageSkeleton />}><StudioForm /></Suspense>;
 }
 
-const blankInput = { market: "", brand: "", brandDescription: "", geography: "", periodDays: 180 as (typeof PERIODS)[number], question: "", audience: "" };
+const blankInput = { market: "", brand: "", brandDescription: "", geography: RUSSIA, periodDays: 180 as (typeof PERIODS)[number], question: "", audience: "" };
 
 function StudioForm() {
   const from = useSearchParams().get("from");
+  const challenge = useSearchParams().get("case") === "challenge" && !from;
   const router = useRouter();
   const [form, setForm] = useState(blankInput);
   const [preset, setPreset] = useState<string | null>(null);
@@ -59,10 +62,10 @@ function StudioForm() {
   useEffect(() => {
     const example = from ? findResearchExample(from) : null;
     const previous = example ?? (from ? store.get(from) : null);
-    setForm(previous?.input ?? blankInput);
+    setForm(previous ? { ...previous.input, geography: RUSSIA } : challenge ? challengeInput : blankInput);
     setPreset(null);
     setRevision(!from ? null : example ? "example" : previous ? "ready" : "missing");
-  }, [from]);
+  }, [from, challenge]);
 
   const activity = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -178,10 +181,9 @@ function StudioForm() {
     <div>
       <header className="mb-8 flex animate-fade-up flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="mb-2 eyebrow text-accent">Research Studio</div>
           <h1 className="font-serif text-3xl font-semibold ">Новое исследование</h1>
-          <p className="mt-2 max-w-2xl text-base text-ink-3 sm:text-md">Задайте вопрос своими словами. Чтобы сузить поиск, укажите рынок, географию и период. Бренд можно пропустить.</p>
-          <LinkButton href={hrtechExampleHref} size="sm" className="mt-3">Открыть проверенный пример HRTech</LinkButton>
+          <p className="mt-2 max-w-2xl text-base text-ink-3">Исследуем российский рынок. Если нужен конкретный регион, укажите его в вопросе.</p>
+          {!challenge && !from && <LinkButton href="/new?case=challenge" size="sm" className="mt-3">Заполнить на примере Challenge</LinkButton>}
         </div>
         <div role="status" className={cn("flex max-w-full items-center gap-2 rounded-full border px-3 py-1 text-xs", status?.available ? "border-accent/30 bg-accent-soft text-accent-ink" : status ? "border-amber/30 bg-amber-soft text-amber" : "border-line-2 bg-surface text-ink-3")}>
           <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", status === null ? "bg-ink-4" : status.available ? "bg-accent" : "bg-amber")} />
@@ -200,20 +202,17 @@ function StudioForm() {
           <fieldset disabled={running} className="min-w-0 space-y-5">
             {revision && (
               <p role="status" className="rounded-lg bg-paper p-3 text-sm text-ink-2">
-                {revision === "example" ? "Параметры взяты из проверенного примера. Ты можешь изменить вопрос, географию и период."
+                {revision === "example" ? "Параметры взяты из проверенного примера. Адаптируйте вопрос для российского рынка."
                   : revision === "ready" ? "Параметры взяты из истории. При запуске вы получите новый отчёт, исходный сохранится."
                   : "Исходное исследование недоступно в этом браузере."}
               </p>
             )}
             <Field label="Исследовательский вопрос">
-              <textarea required maxLength={1000} className={cn(inputCls, "min-h-[110px] resize-y text-md")} value={form.question} onChange={(e) => set("question", e.target.value)} placeholder="Какие этапы найма уже автоматизируют AI-агенты в Европе? Где измерили эффект?" />
+              <textarea required maxLength={1000} className={cn(inputCls, "min-h-[110px] resize-y text-md")} value={form.question} onChange={(e) => set("question", e.target.value)} placeholder="Какие трудности студентов при поиске первой работы в России поможет решить карьерный ассистент?" />
             </Field>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Рынок или индустрия" optional>
                 <input maxLength={200} className={inputCls} value={form.market} onChange={(e) => { setPreset(null); set("market", e.target.value); }} placeholder="HRTech, розница, энергетика" />
-              </Field>
-              <Field label="География" optional>
-                <input maxLength={120} className={inputCls} value={form.geography} onChange={(e) => set("geography", e.target.value)} placeholder="Регион, страна или город" />
               </Field>
               <Field label="Бренд" optional>
                 <input maxLength={120} className={inputCls} value={form.brand} onChange={(e) => set("brand", e.target.value)} placeholder="Название компании или продукта" />

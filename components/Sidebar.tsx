@@ -3,17 +3,16 @@ import { researchTopic } from "@/lib/types";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
-import { History, LayoutDashboard, Megaphone, Plus, Radar } from "lucide-react";
+import { History, LayoutDashboard, Plus, Radar } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { researchHref } from "@/lib/routes";
 import { useResearches } from "@/lib/store";
 
 const NAV = [
-  { href: "/", label: "Overview", short: "Обзор", icon: LayoutDashboard, match: (p: string) => p === "/" },
-  { href: "/new", label: "New Research", short: "Новое", icon: Plus, match: (p: string) => p.startsWith("/new") },
-  { href: "/explorer", label: "Trend Explorer", short: "Тренды", icon: Radar, match: (p: string) => p.startsWith("/explorer") || p.startsWith("/research") },
-  { href: "/campaigns", label: "Campaign Studio", short: "Кампании", icon: Megaphone, match: (p: string) => p.startsWith("/campaigns") },
-  { href: "/history", label: "Research History", short: "История", icon: History, match: (p: string) => p.startsWith("/history") },
+  { href: "/", label: "Обзор", short: "Обзор", icon: LayoutDashboard, match: (p: string) => p === "/" },
+  { href: "/new", label: "Новое исследование", short: "Новое", icon: Plus, match: (p: string) => p.startsWith("/new") },
+  { href: "/explorer", label: "Тренды", short: "Тренды", icon: Radar, match: (p: string) => p.startsWith("/explorer") || p.startsWith("/research") },
+  { href: "/history", label: "История", short: "История", icon: History, match: (p: string) => p.startsWith("/history") },
 ];
 
 export function Logo() {
@@ -76,7 +75,6 @@ function Nav() {
             </ul>
           </div>
         )}
-        <div className="mt-auto px-2.5 text-micro leading-relaxed text-ink-4">Signal → Evidence → Insight → Campaign</div>
       </aside>
 
       {/* Mobile header */}
@@ -95,7 +93,7 @@ function Nav() {
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-paper/90 backdrop-blur-md lg:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
-        <ul className="mx-auto grid h-[var(--tabbar-h)] max-w-md grid-cols-5">
+        <ul className="mx-auto grid h-[var(--tabbar-h)] max-w-md grid-cols-4">
           {NAV.map(({ href, short, icon: Icon, match }) => {
             const active = match(path);
             return (

@@ -430,13 +430,66 @@ test("Status checks configuration without spending provider quota, and missing k
 });
 
 test("Research route streams a terminal result for a non-demo request", async () => {
+  const original = globalThis.fetch;
+  const reports = [
+    { title: "Трудоустройство выпускников в России", url: "https://research.org/russia",
+      content: "В России доля выпускников с предложением работы составила 32% в выборке исследования.", published_date: recent },
+    { title: "Career navigation in France", url: "https://research.org/france",
+      content: "A French trial enrolled young applicants in a career navigation program.", published_date: recent },
+    { title: "Рынок первой работы", url: "https://other.ru/article",
+      content: "Выпускники всё чаще пользуются карьерными сервисами для поиска вакансий.", published_date: recent },
+  ];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    const prompt = body.messages?.[1]?.content ?? "";
+    if (prompt.includes('scope="russia"')) return chat({ queries: [
+      { angle: "Спрос", query: "статистика первой работы", scope: "russia" },
+      { angle: "Барьеры", query: "барьеры поиска стажировки в России", scope: "russia" },
+      { angle: "Вакансии", query: "динамика вакансий для начинающих специалистов", scope: "russia" },
+      { angle: "Ошибка языка", query: "graduate job search in China", scope: "russia" },
+      { angle: "Сопоставление", query: "youth career navigation trial France", scope: "international" },
+      { angle: "Лишний ракурс", query: "career experiments Korea", scope: "international" },
+    ] });
+    if (String(url).includes("tavily")) {
+      searchWindows.push(body);
+      return json({ results: reports });
+    }
+    if (prompt.includes("Публикации:\n")) {
+      const items = JSON.parse(prompt.split("Публикации:\n")[1].split("\n\n")[0]);
+      return chat({ items: items.map(({ id, title }: { id: string; title: string }) => ({
+        id, relevant: true, quoteIndex: 0,
+        geography: title === reports[1].title ? "Франция" : "Россия",
+      })) });
+    }
+    if (prompt.includes("Сгруппируй публикации")) {
+      const base = await original(url, init);
+      const analysis = JSON.parse((await base.json()).choices[0].message.content);
+      const [local] = JSON.parse(prompt.split("Публикации (используй только эти ID):\n")[1].split("\n\n")[0]);
+      const idea = { solution: "Показать условия стажировки", hypothesis: "Прозрачные условия помогают начать отклик",
+        quickTest: "Сравнить с текущей выдачей за 14 дней", successMetric: "Доля просмотревших выдачу, отправивших релевантный отклик" };
+      return chat({ ...analysis, productTests: [{ ...idea, sourceIds: [local.id] }, { ...idea, sourceIds: ["S1_2"] }] });
+    }
+    return original(url, init);
+  };
   const response = await postResearch(researchRequest());
   assert.equal(response.headers.get("content-type"), "application/x-ndjson; charset=utf-8");
   const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
   const result = events.at(-1);
   assert.equal(result.type, "result");
   assert.equal(result.research.mode, "live");
-  assert.deepEqual(result.research.input, input);
+  const report = ResearchSchema.parse(result.research);
+  assert.deepEqual(report.input, { ...input, geography: "Россия" });
+  assert.equal(searchWindows.length, 4);
+  assert.equal(report.searchQueries.filter((q) => q.scope === "international").length, 1);
+  assert.ok(report.searchQueries.filter((q) => q.scope === "russia").every((q) => /росси/iu.test(q.query)));
+  assert.deepEqual(report.sources.map((s) => s.marketRelevance), ["russia", "international", "unconfirmed"]);
+  const localId = report.sources[0].id;
+  assert.ok(report.evidence?.findings.length);
+  assert.ok(report.evidence.findings.every((f) => f.sourceIds.every((id) => id === localId)));
+  assert.deepEqual(report.productTests?.map((t) => t.sourceIds), [[localId]]);
+  assert.equal(report.trends.length, 0);
+  assert.match(prompts.find((p) => p.includes("Сгруппируй публикации"))!, /Трудоустройство выпускников в России/);
+  assert.doesNotMatch(prompts.find((p) => p.includes("Сгруппируй публикации"))!, /Career navigation in France|Рынок первой работы/);
 });
 
 test("Canceling the response releases the research concurrency slot", async () => {

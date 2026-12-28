@@ -1,5 +1,6 @@
 import type { EffectEvidence, Research, Source } from "./types";
 import { fmtDate } from "./analytics";
+import { isRussianMarketEvidence } from "./russia-market";
 
 const effectScope: Record<EffectEvidence["scope"], string> = {
   in_window: "Период измерения в окне",
@@ -47,16 +48,22 @@ export function publicSourceUrl(value: string | null) {
 }
 
 export function evidenceSummary(report: Research) {
-  const sources = report.sources.filter((s) => s.evidenceQuote);
+  const sources = report.sources.filter((s) => s.evidenceQuote && (!s.marketRelevance || isRussianMarketEvidence(s)));
   const claims = report.evidence?.findings.filter((f) => f.kind !== "reported_fact") ?? [];
   const covered = new Set(sources.map((s) => s.query).filter(Boolean));
-  const angles = report.searchQueries.filter((q) => covered.has(q.query)).length;
+  const angles = report.searchQueries.filter((q) => q.scope !== "international" && covered.has(q.query)).length;
   const label = !sources.length ? "Нет цитат для анализа"
     : !claims.length ? "Есть цитаты без аналитических выводов"
     : report.evidence?.sufficiency === "corroborated" ? "Несколько независимых наблюдений"
     : "Ограниченная доказательная база";
   return { claims, quoted: sources.length, angles, label };
 }
+
+export const SOURCE_MARKET_LABEL = {
+  russia: "Данные о России",
+  international: "Международный контекст",
+  unconfirmed: "География не подтверждена",
+};
 
 export function sourceMatches(source: Source, filter: string) {
   const target = filter.trim().toLowerCase();

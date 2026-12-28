@@ -4,7 +4,7 @@ import { CalendarDays, ChevronDown, ExternalLink, Search } from "lucide-react";
 import { Badge, Card, SectionTitle, Segmented, inputCls } from "./ui";
 import { EVIDENCE_TYPE_LABELS, fmtDate } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
-import { effectQualifiers, evidenceSummary, publicSourceUrl, searchDateLabel, sourceMatches } from "@/lib/report";
+import { effectQualifiers, evidenceSummary, publicSourceUrl, searchDateLabel, sourceMatches, SOURCE_MARKET_LABEL } from "@/lib/report";
 import { FINDING_LABELS, type Research, type Source } from "@/lib/types";
 
 export function SourcePassage({ source }: { source: Source }) {
@@ -39,6 +39,7 @@ function Publication({ source }: { source: Source }) {
         {source.addedPageExcerpt && <span>· добавлен текст страницы</span>}
         <span>· {source.geography || "регион не указан"}</span>
         <Badge className="bg-paper-2 text-ink-3">{EVIDENCE_TYPE_LABELS[source.evidenceType]}</Badge>
+        {source.marketRelevance && <Badge className="bg-paper-2 text-ink-3">{SOURCE_MARKET_LABEL[source.marketRelevance]}</Badge>}
       </div>
       {href ? (
         <a href={href} target="_blank" rel="noopener noreferrer" className="rounded text-base font-medium underline decoration-line-2 underline-offset-4 hover:text-accent-ink">
@@ -67,6 +68,7 @@ export function ResearchEvidence({ research }: { research: Research }) {
   const [onlyQuoted, setOnlyQuoted] = useState(false);
   if (!research.evidence) return null;
   const byId = new Map(research.sources.map((s) => [s.id, s]));
+  const scoped = research.sources.some((s) => s.marketRelevance);
   const effectReview = research.evidence.effectReview;
   const filtered = research.sources.filter((s) => (!onlyQuoted || s.evidenceQuote) && sourceMatches(s, query));
   const panels = [
@@ -101,10 +103,10 @@ export function ResearchEvidence({ research }: { research: Research }) {
         <div className="flex flex-wrap items-start justify-between gap-2 p-4 sm:px-5">
           <div>
             <p className="font-medium">{label}</p>
-            <p className="mt-1 text-sm text-ink-3">Цитаты из поисковых фрагментов. Сверьте контекст, регион и период с публикацией.</p>
+            <p className="mt-1 text-sm text-ink-3">{scoped ? "Международный контекст доступен во вкладке «Источники»." : "Цитаты из поисковых фрагментов. Сверьте контекст, регион и период с публикацией."}</p>
           </div>
-          <div className="text-sm text-ink-3 tabular">Публикации с цитатами <b className="text-ink">{quoted} из {research.sources.length}</b>
-            {!research.reviewedExample && <> · Запросы с цитатами <b className="text-ink">{angles} из {research.searchQueries.length}</b></>}
+          <div className="text-sm text-ink-3 tabular">{scoped ? "Публикации о России с цитатами" : "Публикации с цитатами"} <b className="text-ink">{scoped ? quoted : `${quoted} из ${research.sources.length}`}</b>
+            {!research.reviewedExample && <> · Запросы с цитатами <b className="text-ink">{angles} из {research.searchQueries.filter((q) => q.scope !== "international").length}</b></>}
           </div>
         </div>
         <div className={cn("divide-y divide-line print:block", view !== "claims" && "hidden")}>

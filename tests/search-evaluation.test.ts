@@ -7,6 +7,7 @@ import { EngineError } from "../lib/provider-http";
 import { expandEffectSources } from "../lib/effect-extraction";
 import { extractReviewPages } from "../lib/review-extraction";
 import { applyEnrichment, hitsToSources } from "../lib/sanitize";
+import { sourceMarketRelevance } from "../lib/russia-market";
 import { configuredSearchProviders, exa, searchWithFallback, tavily, type SearchProvider } from "../lib/search";
 import cases from "../evaluation/cases.json";
 import { ResearchInputSchema } from "../lib/types";
@@ -127,6 +128,23 @@ test("Search evidence excludes standalone headings, survey questions and clipped
   assert.deepEqual(quoteCandidates(long), []);
   const clipped = "A measured result from the same survey was published in 2026. " + "x".repeat(540);
   assert.deepEqual(quoteCandidates(clipped), ["A measured result from the same survey was published in 2026."]);
+});
+
+test("Russian market evidence can retain a number with its sample and excludes a mixed-market source", () => {
+  const excerpt = "Ожидаемая оплата стажировки выросла до 30 тыс. рублей в месяц. В опросе участвовали студенты из 15 вузов России.";
+  const [source] = hitsToSources([{ title: "Ожидания студентов", url: "https://example.org/study",
+    content: excerpt, publishedDate: "2026-02-01" }], "q", "S");
+  const result = applyEnrichment({ items: [{ id: source.id, quoteIndex: 0, geography: "Россия" }] }, [source], false, true).sources[0];
+  assert.equal(result.evidenceQuote, excerpt);
+  assert.equal(sourceMarketRelevance(result), "russia");
+  assert.equal(sourceMarketRelevance({ ...result, geography: "Россия и Китай" }), "unconfirmed");
+  assert.equal(sourceMarketRelevance({ ...result, title: "Россия", evidenceQuote: "Выборка России и Китая показала рост." }), "unconfirmed");
+  const study = { ...result, evidenceType: "primary_research" as const, addedPageExcerpt: true,
+    evidenceQuote: "72% респондентов предпочли практику до трёх месяцев.",
+    excerpt: "72% респондентов предпочли практику до трёх месяцев. … В России провели опрос с выборкой в 200 человек." };
+  assert.equal(sourceMarketRelevance(study), "russia");
+  assert.equal(sourceMarketRelevance({ ...study, evidenceType: "report" }), "russia");
+  assert.equal(sourceMarketRelevance({ ...study, addedPageExcerpt: false }), "unconfirmed");
 });
 
 test("Quotes must start and end on whole words, including when a valid match occurs later", () => {

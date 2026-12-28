@@ -58,6 +58,8 @@ export async function POST(req: Request) {
       try {
         const research = await runResearch(parsed.data, emit, signal, {
           providers,
+          russianMarket: true,
+          researchOnly: true,
           onSearch: ({ error }) => {
             metrics.searches++;
             if (error) metrics.searchFailures++;
