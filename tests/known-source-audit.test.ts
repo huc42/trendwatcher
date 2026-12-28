@@ -33,3 +33,11 @@ test("context sources do not count as evidence that answers a measured-effect qu
   assert.equal(result.byProvider[0].answerFound, 0);
   assert.equal(result.byProvider[0].contextFound, 1);
 });
+
+test("search-only archives do not count as failed reports", () => {
+  const runs: ArchivedRun[] = [{ caseId: "case", provider: "a", status: "search_only", attempts: [{ query: "q", hits: [{ url: anchors[0].url, content: "A result from the source." }] }], report: null }];
+  const result = auditKnownSources(anchors, runs);
+  assert.equal(result.rows[0].stage, "search_only_hit");
+  assert.equal(result.byProvider[0].reportsNotRun, 1);
+  assert.equal(result.byProvider[0].reportsUnavailable, 0);
+});

@@ -37,6 +37,7 @@ export function auditKnownSources(anchors: KnownSource[], runs: ArchivedRun[]) {
     const inReport = run.report?.sources.find((source) => source.url && keys.has(normalizeUrl(source.url))) ?? null;
     const candidateCount = inReport?.excerpt ? quoteCandidates(inReport.excerpt).length : null;
     const stage = !matched.length ? "search_miss"
+      : run.status === "search_only" ? "search_only_hit"
       : !run.report ? "report_failed"
       : !inReport ? "post_search_drop"
       : !inReport.excerpt ? "no_report_excerpt"
@@ -65,7 +66,8 @@ export function auditKnownSources(anchors: KnownSource[], runs: ArchivedRun[]) {
         contextFound: subset.filter((row) => row.expectedUse === "context_only" && row.searchFound).length,
         reportRetained: subset.filter((row) => row.reportRetained === true).length,
         quoted: subset.filter((row) => row.quoted === true).length,
-        reportsUnavailable: subset.filter((row) => !row.reportPresent).length,
+        reportsUnavailable: subset.filter((row) => !row.reportPresent && row.runStatus !== "search_only").length,
+        reportsNotRun: subset.filter((row) => row.runStatus === "search_only").length,
       };
     }),
   };

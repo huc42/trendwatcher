@@ -16,12 +16,16 @@ async function main() {
     startedAt?: string; asOf?: string; conditions?: unknown; runs?: ArchivedRun[];
     provider?: string; attempts?: ArchivedRun["attempts"]; report?: ArchivedRun["report"]; error?: string | null;
     maxResults?: number; pageExtraction?: boolean;
+    cases?: { id: string; searches: ArchivedRun["attempts"] }[];
   };
   const fixture = JSON.parse(fixtureBytes.toString("utf8")) as { version?: number; anchors?: KnownSource[] };
   const anchors = caseId ? fixture.anchors?.filter((anchor) => anchor.caseId === caseId) : fixture.anchors;
+  const searchOnlyCase = caseId && benchmark.cases?.find((item) => item.id === caseId);
   const runs = benchmark.runs ?? (caseId && benchmark.provider && benchmark.attempts && "report" in benchmark
     ? [{ caseId, provider: benchmark.provider, status: benchmark.error ? "failed" : "completed",
       attempts: benchmark.attempts, report: benchmark.report ?? null }]
+    : searchOnlyCase && benchmark.provider ? [{ caseId: searchOnlyCase.id, provider: benchmark.provider,
+      status: "search_only", attempts: searchOnlyCase.searches, report: null }]
     : null);
   if (fixture.version !== 1 || !Array.isArray(anchors) || !anchors.length || !Array.isArray(runs) ||
     runs.some((run) => !run.caseId || !run.provider || !Array.isArray(run.attempts) ||

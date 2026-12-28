@@ -18,6 +18,8 @@
 npm run benchmark:known-sources -- data/comparison.json evaluation/known-sources.json data/known-source-baseline-v3.json
 npm run benchmark:known-sources -- data/pilot.json evaluation/known-sources.json data/known-source-hrtech-pilot-v3.json --case=hrtech-ats-agents
 npm run benchmark:known-sources -- data/china-primary-pilot.json evaluation/known-sources.json data/known-source-china-pilot-v3.json --case=retail-ai-cn
+npm run benchmark:known-sources -- data/trend-discovery-repaired-search.json evaluation/known-sources.json data/known-source-fmcg-repaired.json --case=fmcg-pet-food-ru
+npm run benchmark:known-sources -- data/trend-discovery-repaired-search.json evaluation/known-sources.json data/known-source-retail-repaired.json --case=retail-ai-cn
 ```
 
 ## Что показали сохранённые прогоны
@@ -27,8 +29,9 @@ npm run benchmark:known-sources -- data/china-primary-pilot.json evaluation/know
 | Компактный парный benchmark 22 декабря: три запроса на кейс, максимум два результата на запрос | 0/2 страниц для ответа и 0/1 контекстной | 0/2 страниц для ответа и 0/1 контекстной | Все три якоря отсутствуют **уже в сохранённых поисковых ответах**. Это первично пропуск поиска в этом бюджете; один отчёт Exa по Китаю затем также завершился ошибкой LLM. |
 | Парный пилот HRTech 22 декабря: те же три текста запросов, максимум шесть результатов | Workday не найден | Workday найден по второму запросу на позиции 2, вошёл в отчёт с цитатой | Изменились лимит, порядок вызовов и время. Один пилот не позволяет приписать разницу только лимиту или провайдеру. |
 | Целевой прогон Китая 24 декабря: два специальных запроса Tavily | CCFA найден по запросу с `site:ccfa.org.cn` на позиции 1 и процитирован | Не запускался | Точный поиск может доставить первичную страницу, но модельный пересказ изменил «23% опрошенных» на «23% компаний». Дословная цитата не равна смысловой опоре. |
+| Поздний Tavily search-only план по России и Китаю: шесть запросов, до трёх результатов | Т—Ж и CCFA снова не найдены | Не запускался | Увеличение числа общих ракурсов само по себе не доставило эти страницы. Отчёты и цитаты в этом архиве не генерировались. |
 
-Для России предыдущие точные запросы Tavily тоже не доставили оригинал Т—Ж. Ручной HTTPS-запрос подтвердил страницу, Tavily Extract Basic по её известному URL вернул пустой текст, Advanced извлёк показатели. Резерв извлечения помогает **только после обнаружения URL**. [Подробная проверка](./PRIMARY_SOURCE_VALIDATION.md).
+Для России предыдущие точные запросы Tavily тоже не доставили оригинал Т—Ж. Ручной HTTPS-запрос подтвердил страницу, Tavily Extract Basic по её известному URL вернул пустой текст, Advanced извлёк показатели. Резерв извлечения помогает **только после обнаружения URL**. [Подробная проверка](./PRIMARY_SOURCE_VALIDATION.md). Search-only архив оценивает только поиск: отсутствие отчёта в нём не считается сбоем генерации.
 
 ## Следующее решение
 
