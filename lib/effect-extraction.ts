@@ -1,5 +1,6 @@
 import "server-only";
 import { extractableUrl, extractReviewPages } from "./review-extraction";
+import { hasRussianGeography, needsSampleGeography } from "./russia-market";
 import type { Source } from "./types";
 
 /** One Basic request; optional one-URL Advanced retry for a page Basic could not read. */
@@ -43,7 +44,27 @@ export async function expandEffectSources(sources: Source[], question: string, s
         advancedFailed = true;
       }
     }
+    // One opt-in follow-up on an already retrieved study. A publisher name alone
+    // cannot establish where respondents live. Keep the two passages separate.
+    const sample = russianMarket && process.env.RUSSIA_SAMPLE_EXTRACT === "1"
+      ? selected.find((s) => {
+        const text = pages.get(s.id)?.text.slice(0, 1500);
+        return text && !hasRussianGeography(s.title) && needsSampleGeography(text + " … " + (s.excerpt ?? ""));
+      }) : undefined;
+    let sampleExcerpt: string | undefined;
+    if (sample) {
+      try {
+        const query = "География выборки, сравнение регионов и федеральных округов России, данные респондентов по округам";
+        const detail = await extractReviewPages([sample], query, signal);
+        const passage = detail.pages[0]?.text.slice(0, 600).split(/(?<=[.!?])\s+/u)
+          .find((sentence) => hasRussianGeography(sentence) && /регион|округ|выборк|респондент/iu.test(sentence) && /[.!]$/u.test(sentence));
+        sampleExcerpt = passage;
+      } catch {
+        signal?.throwIfAborted();
+      }
+    }
     return {
+      sampleAttempted: !!sample, sampleFound: !!sampleExcerpt,
       completed: pages.size,
       attempted: selected.length,
       error: false,
@@ -57,6 +78,7 @@ export async function expandEffectSources(sources: Source[], question: string, s
           ...source,
           publishedOnPage: page.publishedOnPage ?? undefined,
           addedPageExcerpt: true,
+          ...(sample?.id === source.id && sampleExcerpt ? { sampleExcerpt } : {}),
           // Keep the search fragment and put an explicit boundary between fragments.
           excerpt: excerpt && excerpt !== added
             ? russianMarket ? `${added} … ${excerpt}` : `${excerpt} … ${added}`

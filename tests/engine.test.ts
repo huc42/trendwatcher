@@ -8,7 +8,12 @@ import { POST as postCampaign } from "../app/api/campaign/route";
 import { POST as postResearch } from "../app/api/research/route";
 import { GET as getStatus } from "../app/api/status/route";
 import { callJson } from "../lib/llm";
-import { planQueries, runResearch } from "../lib/engine";
+import { productTestsFrom } from "../lib/product-test";
+import { researchToMarkdown } from "../lib/export";
+import { expandEffectSources } from "../lib/effect-extraction";
+import { hitsToSources } from "../lib/sanitize";
+import { sourceMarketRelevance } from "../lib/russia-market";
+import { analyzeEvidence, planQueries, runResearch } from "../lib/engine";
 import { researchKpis, trendEvidence } from "../lib/analytics";
 import { acquireResearch, corsHeaders } from "../lib/guard";
 import { ResearchSchema, type ResearchEvent, type ResearchInput } from "../lib/types";
@@ -461,13 +466,13 @@ test("Research route streams a terminal result for a non-demo request", async ()
         geography: title === reports[1].title ? "Франция" : "Россия",
       })) });
     }
-    if (prompt.includes("Сгруппируй публикации")) {
-      const base = await original(url, init);
-      const analysis = JSON.parse((await base.json()).choices[0].message.content);
-      const [local] = JSON.parse(prompt.split("Публикации (используй только эти ID):\n")[1].split("\n\n")[0]);
+    if (body.messages[0].content.includes("проектируешь продуктовые эксперименты")) {
+      prompts.push(prompt);
+      const { publication } = JSON.parse(prompt);
       const idea = { solution: "Показать условия стажировки", hypothesis: "Прозрачные условия помогают начать отклик",
-        quickTest: "Сравнить с текущей выдачей за 14 дней", successMetric: "Доля просмотревших выдачу, отправивших релевантный отклик" };
-      return chat({ ...analysis, productTests: [{ ...idea, sourceIds: [local.id] }, { ...idea, sourceIds: ["S1_2"] }] });
+        segment: "Выпускники", action: "Пользователь откликнулся на стажировку", days: 14,
+        guardrail: "отозван отклик", basis: publication.quote };
+      return chat({ productTests: [{ ...idea, sourceId: "S1_2" }, { ...idea, sourceId: publication.id }] });
     }
     return original(url, init);
   };
@@ -488,8 +493,14 @@ test("Research route streams a terminal result for a non-demo request", async ()
   assert.ok(report.evidence.findings.every((f) => f.sourceIds.every((id) => id === localId)));
   assert.deepEqual(report.productTests?.map((t) => t.sourceIds), [[localId]]);
   assert.equal(report.trends.length, 0);
-  assert.match(prompts.find((p) => p.includes("Сгруппируй публикации"))!, /Трудоустройство выпускников в России/);
-  assert.doesNotMatch(prompts.find((p) => p.includes("Сгруппируй публикации"))!, /Career navigation in France|Рынок первой работы/);
+  assert.equal(prompts.filter((p) => p.includes("Сгруппируй публикации")).length, 0);
+  assert.match(prompts.at(-1)!, /Трудоустройство выпускников в России/);
+  assert.doesNotMatch(prompts.at(-1)!, /Career navigation in France|Рынок первой работы/);
+  assert.match(report.productTests![0].quickTest, /Контрольная группа.*14 дней/);
+  assert.match(report.productTests![0].hypothesis, /откликнулся/);
+  assert.match(report.productTests![0].successMetric, /всех назначенных/);
+  const md = researchToMarkdown(report).split("## Что проверить в продукте")[1].split("## Выводы")[0];
+  assert.ok(md.includes(reports[0].content) && md.includes(reports[0].url) && md.includes("отозван отклик"));
 });
 
 test("Canceling the response releases the research concurrency slot", async () => {
@@ -552,4 +563,86 @@ test("Groq smoke respects an explicit low completion token limit", async () => {
     return chat({ ok: true });
   };
   assert.deepEqual(await callJson({ instructions: "Return JSON", input: "Smoke", maxTokens: 256 }, (raw) => raw, 0), { ok: true });
+});
+
+test("Russian product tests require a dated exact observation, a comparable action and a verifiable citation", async () => {
+  const quote = "В России 62% опрошенных предпочитают самовывоз из магазина.";
+  const [base] = hitsToSources([{ title: "Опрос покупателей", url: "https://shop.example/survey", content: quote,
+    publishedDate: recent }], "q", "S");
+  const source = { ...base, evidenceQuote: quote, marketRelevance: "russia" as const };
+  const draft = { sourceId: source.id, basis: "предпочитают самовывоз из магазина", segment: "покупатели",
+    solution: "Показать ближайший пункт выдачи", hypothesis: "Покупателям будет проще оформить заказ",
+    action: "покупатель оформил заказ", days: 21, guardrail: "покупатель отменил заказ" };
+  const raw = { productTests: [draft] };
+  assert.match(productTestsFrom(raw, [source])[0].quickTest, /21 день/);
+  for (const change of [{ sourceId: "fake" }, { basis: "Предпочитают доставку курьером" }, { days: 0 },
+    { action: "Пользователь кликнул по кнопке" }, { action: "Пользователь выбрал фильтр" }, { solution: "Проверить https://example.org" },
+    { solution: "Конверсия выросла на 20%" }, { guardrail: "отказ" }]) {
+    assert.deepEqual(productTestsFrom({ productTests: [{ ...draft, ...change }] }, [source]), []);
+  }
+  for (const change of [{ publishedAt: null }, { marketRelevance: "international" as const },
+    { excerpt: "Другая публикация" }, { verification: "demo" as const }]) {
+    assert.deepEqual(productTestsFrom(raw, [{ ...source, ...change }]), []);
+  }
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return json({}, 401); };
+  const date = new Date().toISOString().slice(0, 10);
+  const old = await analyzeEvidence(input, [{ ...source, publishedOnPage: "2020-01-01" }], {}, date, true, true);
+  assert.equal(old.evidence.findings.length, 0);
+  assert.equal(calls, 0);
+  const failed = await analyzeEvidence(input, [source], {}, date, true, true);
+  assert.equal(calls, 1);
+  assert.deepEqual(failed.productTests, []);
+  assert.equal(failed.evidence.findings[0].statement, quote);
+  assert.match(failed.limitations.join(" "), /гипотезу от модели/);
+});
+
+test("Russian study geography uses one optional same-page lookup, never the organisation name", async () => {
+  const [source] = hitsToSources([{ title: "Исследование покупателей", url: "https://shop.example/survey",
+    content: "Проект «Россия сегодня» провёл опрос. В нём участвовали 500 респондентов.", publishedDate: recent }], "q", "S");
+  const quote = "В исследовании 62% опрошенных выбрали самовывоз из магазина.";
+  const text = "В проекте «Россия сегодня» провели опрос с выборкой в 500 человек. " + quote;
+  const region = "В Уральском федеральном округе респонденты предпочли доставку.";
+  let calls = 0;
+  globalThis.fetch = async (_, init) => {
+    const { urls, query } = JSON.parse(String(init?.body));
+    calls++;
+    assert.deepEqual(urls, [source.url]);
+    return Response.json({ results: [{ url: source.url, raw_content: query === "q" ? text : region }] });
+  };
+  const check = (item: typeof source) => sourceMarketRelevance({ ...item, evidenceType: "report", evidenceQuote: quote, geography: "Россия" });
+  const saved = process.env.RUSSIA_SAMPLE_EXTRACT;
+  try {
+    process.env.RUSSIA_SAMPLE_EXTRACT = "0";
+    const original = await expandEffectSources([source], "q", undefined, true);
+    assert.equal(check(original.sources[0]), "unconfirmed");
+    assert.equal(calls, 1);
+    process.env.RUSSIA_SAMPLE_EXTRACT = "1";
+    const expanded = await expandEffectSources([source], "q", undefined, true);
+    assert.equal(calls, 3);
+    assert.equal(check(expanded.sources[0]), "russia");
+    assert.equal(expanded.sources[0].sampleExcerpt, region);
+    assert.ok(!expanded.sources[0].excerpt?.includes(region));
+  } finally {
+    if (saved === undefined) delete process.env.RUSSIA_SAMPLE_EXTRACT;
+    else process.env.RUSSIA_SAMPLE_EXTRACT = saved;
+  }
+});
+
+test("A product goal overrides a proxy click and strict time bounds stay strict", () => {
+  const quote = "Среди участников опроса 54% предпочитают занятия длительностью менее трёх часов.";
+  const [base] = hitsToSources([{ title: "Опрос в Москве", url: "https://shop.example/survey", content: quote,
+    publishedDate: recent }], "q", "S");
+  const source = { ...base, evidenceQuote: quote, marketRelevance: "russia" as const };
+  const draft = { sourceId: source.id, basis: "Участников опроса 54% предпочитают занятия", segment: "студенты",
+    solution: "Добавить фильтр «< 3 часа»", hypothesis: "Будет проще выбрать короткое занятие",
+    action: "пользователь применил фильтр", days: 14, guardrail: "отмена записи" };
+  const check = (solution: string) => productTestsFrom({ productTests: [{ ...draft, solution }] }, [source], "студент записался на занятие");
+  const [test] = check(draft.solution);
+  assert.match(test.hypothesis, /студент записался на занятие/);
+  assert.doesNotMatch(test.hypothesis, /фильтр/);
+  assert.match(test.solution, /менее трёх часов/);
+  for (const bound of ["≤ три часа", "не более трёх часов", "до трех часов", "< 4 часа", "< 3 месяца", "<script>"]) {
+    assert.deepEqual(check("Добавить фильтр " + bound), []);
+  }
 });

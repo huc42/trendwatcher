@@ -24,6 +24,10 @@ export function SourcePassage({ source }: { source: Source }) {
           </p>
         </details>
       )}
+      {source.sampleExcerpt && <details className="mt-1">
+        <summary className="w-fit cursor-pointer py-1 text-xs font-medium text-accent-ink">География выборки</summary>
+        <p className="mt-1 rounded-lg bg-paper p-3" dir="auto">{source.sampleExcerpt}</p>
+      </details>}
     </div>
   );
 }

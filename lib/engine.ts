@@ -8,7 +8,8 @@ import { asksAboutMeasuredEffect, measuredEffectSummary, reviewEffects } from ".
 import { expandEffectSources } from "./effect-extraction";
 import { applyEnrichment, hitsToSources, sanitizeAnalysis, sanitizeCampaign, sanitizeCreative } from "./sanitize";
 import { RUSSIA, isRussianMarketEvidence, showsMarketChange, sourceMarketRelevance, withRussianSearchFocus } from "./russia-market";
-import { ProductTestSchema, type CampaignConcept, type Research, type ResearchEvent, type ResearchInput, type Source, type Trend } from "./types";
+import { productTestsFrom, testFormat, testTask } from "./product-test";
+import type { CampaignConcept, Research, ResearchEvent, ResearchInput, Source, Trend } from "./types";
 
 type ResearchOptions = {
   providers?: readonly SearchProvider[];
@@ -129,7 +130,7 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
     ? " Предпочитай полезный для вопроса фрагмент с наблюдаемым числовым результатом. Выбирай по возможности фрагмент, где одновременно указаны операция, место и время измерения. Число участников или продуктов не является результатом."
     : "";
   const geographyPolicy = russianMarket
-    ? ' Укажи geography ровно "Россия", если само наблюдение однозначно относится к России, в том числе к указанному российскому городу. Привязка должна быть видна в цитате или заголовке. Предпочитай один фрагмент, где одновременно видны результат и выборка или происхождение данных. При выборе между экспертным мнением и измерением предпочти измерение. Для зарубежного примера укажи его фактическую страну и оставь relevant=true, если тема подходит для сопоставления. Для смешанных рынков укажи географию полностью, при неопределённости верни null.'
+    ? ' Укажи geography ровно "Россия", если само наблюдение однозначно относится к России, в том числе к указанному российскому городу. Привязка должна быть видна в цитате, заголовке или описании выборки того же исследования в другом фрагменте этой публикации. Предпочитай один фрагмент, где одновременно видны результат и выборка или происхождение данных. При выборе между экспертным мнением и измерением предпочти измерение. Если публикация описывает выборку и процент ответов респондентов, выбери это число и тип report, даже при наличии комментария эксперта. Российский федеральный округ в описании результатов указывает на Россию. Для зарубежного примера укажи его фактическую страну и оставь relevant=true, если тема подходит для сопоставления. Для смешанных рынков укажи географию полностью, при неопределённости верни null.'
     : " При несовпадении региона relevant=false.";
   const out: Source[] = [];
   let irrelevant = 0;
@@ -138,6 +139,7 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
     const chunk = sources.slice(i, i + 8);
     const list = JSON.stringify(chunk.map((s) => ({
       id: s.id, title: s.title, host: s.sourceName, date: s.publishedAt,
+      ...(s.sampleExcerpt ? { sampleGeographyOnly: s.sampleExcerpt } : {}),
       passages: quoteCandidates(s.excerpt ?? "", measuredEffect, russianMarket).map((text, index) => ({ index, text })),
     })));
     const r = await callJson(
@@ -162,7 +164,44 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
 export async function analyzeEvidence(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string, researchOnly = false, russianMarket = false) {
   const measure = asksAboutMeasuredEffect(input.question);
   const from = startDate(asOf, input.periodDays);
-  const usable = sources.filter((s) => !s.publishedOnPage || (s.publishedOnPage >= from && s.publishedOnPage <= asOf));
+  if (russianMarket) sources = sources.filter(isRussianMarketEvidence);
+  const usable = sources.filter((s) => {
+    const date = s.publishedOnPage ?? (russianMarket ? s.publishedAt : null);
+    return !date || (date >= from && date <= asOf);
+  });
+  // A single publication cannot establish an independent trend. Use the same
+  // model budget to propose an experiment without asking for scores or a paraphrase.
+  if (russianMarket && !measure && usable.length <= 1) {
+    const source = usable[0];
+    const analysis = sanitizeAnalysis({
+      observations: source ? [{
+        id: "O1", sourceIds: [source.id], title: source.title, independence: "unconfirmed",
+        note: "Единственная публикация. Независимого подтверждения нет.",
+      }] : [],
+      trends: [],
+    }, usable);
+    const productTests: NonNullable<Research["productTests"]> = [];
+    if (!source) return { ...analysis, productTests };
+    analysis.limitations.push("Одно наблюдение не подтверждает динамику рынка или эффект изменения продукта.");
+    if (!source.url || !(source.publishedOnPage || source.publishedAt)) {
+      analysis.limitations.push("Для предложения эксперимента нужны ссылка на публикацию и дата.");
+      return { ...analysis, productTests };
+    }
+    try {
+      const proposed = await callJson({
+        instructions: `Ты проектируешь продуктовые эксперименты. ${UNTRUSTED_EVIDENCE} ${testTask} Верни только JSON вида {${testFormat}}.`,
+        input: JSON.stringify({ task: input, publication: { id: source.id, title: source.title, quote: source.evidenceQuote } }),
+        maxTokens: 850, timeoutMs: 25_000, ...context,
+      }, (raw) => productTestsFrom(raw, usable, input.targetAction), 0);
+      productTests.push(...proposed);
+      if (!proposed.length) analysis.limitations.push("По этой цитате не удалось обосновать конкретный продуктовый эксперимент.");
+    } catch (error) {
+      context.signal?.throwIfAborted();
+      if (!(error instanceof EngineError)) throw error;
+      analysis.limitations.push("Не удалось получить гипотезу от модели. Цитата сохранена для самостоятельного анализа.");
+    }
+    return { ...analysis, productTests };
+  }
   const eligible = new Set(usable.map((s) => s.id));
   const measurementTask = measure
     ? "6. В effects верни до 6 измеренных результатов по задаче, включая старые измерения из свежих пересказов. Из одной цитаты дословно скопируй stage (операцию), geography, metric, result (число с единицей и оговорками) и period (явный период самого наблюдения, иначе null). Верни [] при отсутствии результатов. Не копируй дату публикации в period, не достраивай географию и не записывай число респондентов, число запущенных агентов, прогноз или план внедрения как измеренный эффект. Самоотчёт опроса сохраняй как survey, заявление о результатах своих операций как operator_report. Пересказ чужого измерения отмечай как secondary. Идентификатор записи — ID публикации с цитатой."
@@ -183,7 +222,7 @@ export async function analyzeEvidence(input: ResearchInput, sources: Source[], c
       instructions: `Ты — аналитик рынка. ${UNTRUSTED_EVIDENCE} Используй только цитаты как фактическое основание. Несколько публикаций об одном событии — одно наблюдение. Разные события по одной теме — разные наблюдения. Ответ — JSON. Все тексты, включая выводы, пиши по-русски независимо от языка цитат.
 Для каждого результата назови конкретное исследование или организацию, сохрани точное название метрики, диапазон и оговорки. Никогда не объединяй разные показатели в одно число или диапазон. Не превращай прогноз в факт, инструкцию или вакансию во внедрение, описание проблемы в измеренный эффект или пример поставщика в рыночную закономерность. Не расширяй оценку одного товара на категорию. Для разных оценок одной метрики укажи расхождение и возможные различия методик. Не переноси выводы на географию задания без прямого указания региона. Неизвестную географию и недостающие данные отметь в limitations. При отсутствии прямых данных по вопросу оставь findings и trends пустыми. Не предполагай существование указанного бренда.`,
       input: `${brief(input, asOf)}
-${russianMarket ? "Назови исследование по-русски. Продуктовый ответ должен помогать решить, что проверить первым. Укажи исходное наблюдение и аудиторию. Для продуктовой гипотезы назови сегмент, действие, срок проверки и метрику с понятным знаменателем (например, доля пользователей, отправивших хотя бы один релевантный отклик). Порог теста предложи как целевой, отдельно от измеренных рыночных фактов. Описание функции, экспертное мнение, прогноз и план внедрения не устанавливают сдвиг на рынке. Ищи наблюдаемое изменение и укажи выборку и автора измерения. При одном измерении обозначь его как локальный сигнал." : ""}
+${russianMarket ? "Назови исследование по-русски. Описание функции, экспертное мнение, прогноз и план внедрения не устанавливают сдвиг на рынке. Ищи наблюдаемое изменение и укажи выборку и автора измерения. При одном измерении обозначь его как локальный сигнал." : ""}
 
 Публикации (используй только эти ID):
 ${list}
@@ -194,12 +233,12 @@ ${list}
 3. Оцени компоненты скоринга 0–100 с кратким обоснованием: relevance (релевантность бренду), evidence (сила доказательной базы: число независимых наблюдений, качество первоисточников), recency (актуальность дат), product (потенциал продуктового применения), advertising (потенциал рекламного применения). Тренд из одного наблюдения — слабый сигнал, evidence не выше 40.
 4. Верни до 4 ключевых выводов в findings. Отмечай выводы как interpretation или hypothesis и связывай их с ID цитируемых публикаций. Не добавляй URL и факты вне цитат.
 5. Если две цитаты расходятся по одной метрике, географии и периоду или дают противоположные выводы по сопоставимому вопросу, укажи это в contradictions. Приведи ровно два ID. Пропущенные измерения и разные условия относятся к limitations. Дата поискового API относится к публикации. Новая публикация может пересказывать старое измерение. Записи historicalContext=true можно использовать в effects как контекст. Не используй эти записи для observations, trends, findings и contradictions. Возможность функции сама по себе не подтверждает её внедрение. Для внедрения назови компанию и место, явно указанные в цитате.
-${russianMarket ? "Предложи до двух productTests даже при отсутствии трендов, когда есть прямое российское наблюдение о нужном сегменте. Укажи ID наблюдаемого факта в sourceIds. Тест должен проверить предположение и включать контроль, срок и долю с явным знаменателем. Если прямой связи с задачей нет, верни пустой список." : ""}
+${russianMarket ? testTask + (input.targetAction ? " targetAction: " + JSON.stringify(input.targetAction) : "") : ""}
 ${measurementTask}
 
 Формат (кратко, без лишнего текста):
 {"title":"название исследования",${measurementField}
-${russianMarket ? '"productTests":[{"solution":"изменение продукта","hypothesis":"гипотеза для указанной аудитории","quickTest":"тест с контролем и сроком","successMetric":"числитель, знаменатель и порог","sourceIds":["S1_1"]}],' : ""}
+${russianMarket ? testFormat + "," : ""}
 "limitations":["ограничение исследования"],
 "findings":[{"kind":"interpretation|hypothesis","statement":"вывод","sourceIds":["S1_1"]}],
 "contradictions":[{"issue":"в чём расхождение","sourceIds":["S1_1","S2_1"]}],
@@ -217,12 +256,7 @@ ${russianMarket ? '"productTests":[{"solution":"изменение продук�
         const proposed = z.object({ effects: z.unknown().optional() }).safeParse(raw).data?.effects;
         analysis.evidence.effectReview = reviewEffects(proposed, sources, { from, to: asOf });
       }
-      const proposed = russianMarket
-        ? z.object({ productTests: z.array(ProductTestSchema.nullable().catch(null)).max(2).optional() }).safeParse(raw).data?.productTests ?? []
-        : [];
-      const productTests = proposed.flatMap((item) => item && item.sourceIds.every((id) => eligible.has(id)) &&
-          [item.solution, item.hypothesis, item.quickTest, item.successMetric].every((field) => field.trim())
-        ? [{ ...item, sourceIds: [...new Set(item.sourceIds)] }] : []);
+      const productTests = russianMarket ? productTestsFrom(raw, usable, input.targetAction) : [];
       return { ...analysis, productTests };
     },
   );
@@ -382,6 +416,9 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
       return supporting.filter((observation) => observation.independence === "confirmed").length >= 2 &&
         sources.some((id) => changeSourceIds.has(id));
     });
+    analysis.evidence.findings = analysis.evidence.findings.filter((finding) =>
+      finding.kind !== "interpretation" || !/раст[её]т|снижается|увеличивается|рост |вырос|сократил/iu.test(finding.statement) ||
+      finding.sourceIds.some((id) => changeSourceIds.has(id)));
     if (analysis.trends.length < before) {
       analysis.limitations.push("Часть предложенных трендов оставлена за пределами отчёта. Для вывода о динамике нужны сравнение во времени и минимум два независимых наблюдения.");
     }
@@ -410,6 +447,8 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
   const interpretations = analysis.evidence.findings.filter((f) => f.kind === "interpretation");
   const summary = analysis.evidence.effectReview
     ? measuredEffectSummary(analysis.evidence.effectReview)
+    : russianMarket && analysis.observations.length === 1 && !analysis.trends.length && analysis.productTests.length
+      ? "Есть основание для одного эксперимента. Данных для вывода о рыночном тренде пока недостаточно."
     : interpretations.length
       ? interpretations.slice(0, 3).map((f) => `${f.statement} [${f.sourceIds.join(", ")}]`).join(" ")
       : analysis.evidence.sufficiency === "insufficient"
@@ -423,7 +462,7 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     evidence: analysis.evidence,
     input,
     title: (analysis.title && (!russianMarket || /\p{Script=Cyrillic}/u.test(analysis.title)) ? analysis.title : "") ||
-      (russianMarket ? input.question : [input.brand, input.market].filter(Boolean).join(": ") || input.question),
+      (russianMarket ? [input.brand, input.market].filter(Boolean).join(" · ") || input.question : [input.brand, input.market].filter(Boolean).join(": ") || input.question),
     executiveSummary: summary,
     searchQueries: queries,
     sources: reportSources,
@@ -441,6 +480,9 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
         ? ["Для выводов использованы российские цитаты с наблюдаемым числовым результатом. Мнения, прогнозы и материалы без такого результата доступны для справки."] : []),
       ...(unprocessed ? [`Модель пропустила публикаций при извлечении: ${unprocessed}. Они не подтверждают выводы.`] : []),
       ...(expansion?.attempted ? [`Tavily Extract вернул фрагменты для ${expansion.completed} из ${expansion.attempted} выбранных страниц.`] : []),
+      ...(expansion?.sampleAttempted ? [expansion.sampleFound
+        ? "Дополнительно извлечена региональная разбивка из той же публикации. Она не доказывает репрезентативность выборки для всей России."
+        : "Дополнительное чтение публикации не подтвердило географию выборки."] : []),
       ...(expansion?.advancedAttempted ? [`Расширенное извлечение Tavily: ${expansion.advancedCompleted} из ${expansion.advancedAttempted} страниц; может расходовать дополнительные кредиты.`] : []),
       ...(expansion?.advancedFailed ? ["Расширенное извлечение не удалось; для этой страницы использован фрагмент поиска."] : []),
       ...(expansion?.error ? ["Дополнительное извлечение было недоступно. Анализ использовал фрагменты поиска."] : []),

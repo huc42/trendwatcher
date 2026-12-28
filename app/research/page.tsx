@@ -68,11 +68,24 @@ function Dashboard() {
             {productTests.map((idea, i) => (
               <Card key={i} className="p-5">
                 <h3 className="font-medium">{idea.solution}</h3>
-                <p className="mt-1 text-sm text-ink-3">{idea.hypothesis}</p>
+                <p className="mt-1 text-sm text-ink-3">Гипотеза · {idea.hypothesis}</p>
+                {idea.sourceIds.map((id) => {
+                  const source = research.sources.find((s) => s.id === id);
+                  const url = publicSourceUrl(source?.url ?? null);
+                  return source?.evidenceQuote && url ? (
+                    <blockquote key={id} className="mt-4 border-l-2 border-line pl-3 text-sm text-ink-3">
+                      {source.evidenceQuote}{" "}
+                      <a href={url} target="_blank" rel="noopener noreferrer" className="text-accent-ink underline underline-offset-2">
+                        {new URL(url).hostname} · {id}
+                      </a>
+                    </blockquote>
+                  ) : null;
+                })}
                 <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
                   <div><dt className="font-medium">Проверка</dt><dd className="mt-1 text-ink-3">{idea.quickTest}</dd></div>
                   <div><dt className="font-medium">Метрика</dt><dd className="mt-1 text-ink-3">{idea.successMetric}</dd></div>
                 </dl>
+                {idea.guardrail && <p className="mt-3 text-sm text-ink-3">{idea.guardrail}</p>}
                 <a className="mt-3 inline-block text-sm text-accent-ink underline underline-offset-2" href="#evidence">
                   Доказательства · {idea.sourceIds.join(", ")}
                 </a>
@@ -85,7 +98,7 @@ function Dashboard() {
       <ResearchEvidence key={research.id} research={research} />
 
       {research.trends.length === 0 ? (
-        <EmptyState icon={<AlertCircle className="h-5 w-5" />} title="Тренды не сформированы" text="Найденных публикаций оказалось недостаточно для выделения трендов. Попробуйте расширить период или географию." action={<LinkButton href={reviseHref(research.id)} variant="primary">Изменить запрос</LinkButton>} />
+        <EmptyState icon={<AlertCircle className="h-5 w-5" />} title="Тренды не сформированы" text={russianResearch ? "Для вывода о динамике нужны сравнение во времени и минимум два независимых наблюдения. Можно уточнить вопрос или период." : "Найденных публикаций оказалось недостаточно для выделения трендов. Попробуйте расширить период или географию."} action={<LinkButton href={reviseHref(research.id)} variant="primary">Изменить запрос</LinkButton>} />
       ) : (
         <>
           {!russianResearch && <section className="no-print mb-12 animate-fade-up [animation-delay:120ms]">

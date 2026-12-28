@@ -303,3 +303,20 @@ test("Different reprint domains cannot establish independent corroboration from 
     source.id === "S2" ? { ...source, url: "https://other.example/b" } : source);
   assert.equal(verifyEvidence({}, distinctPrimaryPublishers, observations).sufficiency, "corroborated");
 });
+
+test("Russian survey keeps a unique exact answer instead of sample size and normalizes geography aliases", () => {
+  const method = "В России провели опрос с выборкой в 200 человек.";
+  const answer = "Среди них 52% респондентов предпочитают самовывоз из магазина.";
+  const [base] = hitsToSources([{ title: "Опрос покупателей", url: "https://shop.example/survey",
+    content: method + " … " + answer, publishedDate: "2026-02-01" }], "q", "S");
+  const source = { ...base, addedPageExcerpt: true };
+  const enrich = (excerpt: string, index: number | null) => applyEnrichment({ items: [{
+    id: source.id, quoteIndex: index, geography: "Russia", evidenceType: "report",
+  }] }, [{ ...source, excerpt }], false, true).sources[0];
+  const result = enrich(source.excerpt!, 1);
+  assert.equal(result.geography, "Россия");
+  assert.equal(result.evidenceQuote, answer);
+  assert.equal(enrich(source.excerpt!, null).evidenceQuote, undefined);
+  const two = source.excerpt + " … 27% респондентов предпочитают доставку на дом.";
+  assert.equal(enrich(two, quoteCandidates(two, false, true).indexOf(method)).evidenceQuote, method);
+});

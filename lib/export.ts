@@ -47,11 +47,15 @@ export function researchToMarkdown(r: Research): string {
     r.mode === "demo" ? "> **ДЕМОНСТРАЦИОННОЕ ИССЛЕДОВАНИЕ.** Все публикации синтетические.\n" : "",
     r.reviewedExample ? `> Сохранённый пример. Живой прогон ${plain(r.reviewedExample.runId)}. Дата сверки источников и выводов · ${fmtDate(r.reviewedExample.reviewedAt)}\n` : "",
     ...bullets([["Бренд", r.input.brand], ["Рынок", r.input.market], ["География", r.input.geography],
-      ["Период", `${r.input.periodDays} дней`], ["Вопрос", r.input.question], ["Дата", fmtDate(r.createdAt)], ["Модель", r.model ?? ""]]),
+      ["Период", `${r.input.periodDays} дней`], ["Вопрос", r.input.question], ["Целевое действие команды", r.input.targetAction], ["Дата", fmtDate(r.createdAt)], ["Модель", r.model ?? ""]]),
     `\n## Краткий вывод\n${plain(r.executiveSummary)}`,
     ...(r.productTests?.length ? ["\n## Что проверить в продукте", ...r.productTests.flatMap((idea) => [
       `\n### ${plain(idea.solution)}`,
-      ...bullets([["Гипотеза", idea.hypothesis], ["Проверка", idea.quickTest], ["Метрика", idea.successMetric]]),
+      ...idea.sourceIds.flatMap((id) => {
+        const quote = r.sources.find((s) => s.id === id)?.evidenceQuote;
+        return quote ? [`> ${plain(quote)} ${references(r, [id])}\n`] : [];
+      }),
+      ...bullets([["Гипотеза", idea.hypothesis], ["Проверка", idea.quickTest], ["Метрика", idea.successMetric], ["Контроль риска", idea.guardrail]]),
       `Опорные источники · ${references(r, idea.sourceIds)}`,
     ])] : []),
     ...(effectReview ? [
@@ -106,6 +110,7 @@ export function researchToMarkdown(r: Research): string {
         ...(s.marketRelevance ? [SOURCE_MARKET_LABEL[s.marketRelevance]] : [])].map(plain).join(" · "));
     if (s.evidenceQuote) lines.push(`\n> ${plain(s.evidenceQuote)}`);
     else if (r.evidence) lines.push("\nБез подтверждающей цитаты.");
+    if (s.sampleExcerpt) lines.push(`\nГеография выборки по той же публикации\n\n> ${plain(s.sampleExcerpt)}`);
   }
   return lines.join("\n");
 }

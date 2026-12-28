@@ -47,7 +47,7 @@ function StudioForm() {
   const from = useSearchParams().get("from");
   const challenge = useSearchParams().get("case") === "challenge" && !from;
   const router = useRouter();
-  const [form, setForm] = useState(blankInput);
+  const [form, setForm] = useState<typeof blankInput & { targetAction?: string }>(blankInput);
   const [preset, setPreset] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
@@ -86,7 +86,7 @@ function StudioForm() {
 
   function applyPreset(p: (typeof PRESETS)[number]) {
     setPreset(p.name);
-    setForm((f) => ({ ...f, market: p.market }));
+    setForm((f) => ({ ...f, market: p.market, targetAction: "" }));
   }
 
   function runDemo() {
@@ -222,11 +222,15 @@ function StudioForm() {
                   options={PERIODS.map((p) => ({ value: p, label: `${p} дн.` }))} />
               </Field>
             </div>
-            <details className="rounded-lg border border-line open:bg-paper/40" open={Boolean(revision && (form.brandDescription || form.audience)) || undefined}>
-              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Аудитория и контекст</summary>
+            <details className="rounded-lg border border-line open:bg-paper/40" open={Boolean(challenge || (revision && (form.brandDescription || form.audience || form.targetAction))) || undefined}>
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Аудитория, цель и контекст</summary>
               <div className="space-y-4 px-4 pb-4">
                 <Field label="Целевая аудитория" optional>
                   <input maxLength={500} className={inputCls} value={form.audience} onChange={(e) => set("audience", e.target.value)} placeholder="Например, рекрутеры в крупных компаниях" />
+                </Field>
+                <Field label="Какое действие пользователя важно для продукта?" optional>
+                  <input maxLength={180} className={inputCls} value={form.targetAction ?? ""} onChange={(e) => set("targetAction", e.target.value)} placeholder="Пользователь оформил заказ" />
+                  <p className="mt-1 text-xs text-ink-3">Укажите действие, доступное и в текущей версии. По нему сравним две группы.</p>
                 </Field>
                 <Field label="Позиционирование бренда" optional>
                   <textarea maxLength={1000} className={cn(inputCls, "min-h-[64px] resize-y")} value={form.brandDescription} onChange={(e) => set("brandDescription", e.target.value)} placeholder="Что важно учесть при анализе бренда" />

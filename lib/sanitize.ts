@@ -4,7 +4,8 @@
  * all cross-references (trend → observation → source) point at existing ids, scores clamped 0–100.
  */
 import { z } from "zod";
-import { datedComparisonPassage, exactQuote, normalizeExcerpt, quoteCandidates, supportedWording, verifyEvidence } from "./evidence";
+import { datedComparisonPassage, exactQuote, normalizeExcerpt, quoteCandidates, surveyAnswer, supportedWording, verifyEvidence } from "./evidence";
+import { hasStudySample, normalizeMarketName } from "./russia-market";
 import { capEvidenceScore, consolidateObservations, splitObservations } from "./analytics";
 import {
   CampaignConceptSchema,
@@ -122,19 +123,29 @@ export function applyEnrichment(raw: unknown, sources: Source[], measuredEffect 
       irrelevant++;
       continue;
     }
+    const geography = russianMarket ? normalizeMarketName(e?.geography) : e?.geography;
+    const candidates = e && e.quoteIndex != null ? quoteCandidates(s.excerpt ?? "", measuredEffect, russianMarket) : [];
+    let quote = e?.quoteIndex === undefined ? exactQuote(e?.quote ?? "", s.excerpt ?? "")
+      : e.quoteIndex === null ? undefined : candidates[e.quoteIndex];
+    // Do not turn a sample size into the finding. Only substitute one exact answer
+    // in the same relevant study, never override abstention or an impact query.
+    if (russianMarket && !measuredEffect && s.addedPageExcerpt && quote && e && geography === "Россия" &&
+        ["report", "primary_research", "company_announcement"].includes(e.evidenceType) &&
+        hasStudySample(quote) && !quote.includes("%")) {
+      const answers = candidates.filter(surveyAnswer);
+      if (answers.length === 1) quote = answers[0];
+    }
     kept.push(
       e
         ? {
             ...s,
             sourceName: e.sourceName.slice(0, 120) || s.sourceName,
-            summary: e.summary.slice(0, 450) || s.summary,
-            evidenceQuote: e.quoteIndex === undefined
-              ? exactQuote(e.quote ?? "", s.excerpt ?? "")
-              : e.quoteIndex === null ? undefined : quoteCandidates(s.excerpt ?? "", measuredEffect, russianMarket)[e.quoteIndex],
+            summary: russianMarket && quote ? quote : e.summary.slice(0, 450) || s.summary,
+            evidenceQuote: quote,
             signal: e.signal.slice(0, 150) || "Описание сигнала недоступно.",
             evidenceType: e.evidenceType,
             originHint: e.originHint?.slice(0, 120) ?? null,
-            geography: e.geography?.slice(0, 100) ?? null,
+            geography: geography?.slice(0, 100) ?? null,
           }
         : { ...s, signal: "Описание сигнала недоступно (модель не обработала публикацию)." },
     );

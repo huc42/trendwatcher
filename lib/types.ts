@@ -10,6 +10,8 @@ export const ResearchInputSchema = z.object({
   periodDays: z.union([z.literal(30), z.literal(90), z.literal(180), z.literal(365)]).default(180),
   question: z.string().trim().min(10, "Сформулируйте исследовательский вопрос (от 10 символов)").max(1000),
   audience: z.string().trim().max(500).optional().default(""),
+  targetAction: z.string().trim().max(180).refine((value) => !value ||
+    (value.length >= 5 && !/(?:https?:|www\.|[<>\r\n])/iu.test(value)), "Опишите целевое действие без ссылок").optional(),
 });
 export type ResearchInput = z.infer<typeof ResearchInputSchema>;
 
@@ -51,6 +53,7 @@ export const SourceSchema = z.object({
   evidenceQuote: z.string().optional(),
   publishedOnPage: z.iso.date().optional(),
   addedPageExcerpt: z.boolean().optional(),
+  sampleExcerpt: z.string().max(600).optional(),
 });
 export type Source = z.infer<typeof SourceSchema>;
 
@@ -92,6 +95,7 @@ export const ProductTestSchema = ProductOpportunitySchema.pick({
   solution: true, hypothesis: true, quickTest: true, successMetric: true,
 }).extend({
   sourceIds: z.array(z.string().min(1)).min(1).max(4),
+  guardrail: z.string().optional(),
 });
 
 export const CampaignConceptSchema = z.object({

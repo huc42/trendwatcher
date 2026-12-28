@@ -5,8 +5,21 @@ export const RUSSIA = "Россия";
 const russianPlace = /(?<![\p{L}\p{N}])(?:росси(?:я|и|ю|ей|ею)|российск\p{L}*|рф|москв(?:а|ы|у|е|ой)|санкт[-‑ ]петербург\p{L}*|russia(?:n)?)(?![\p{L}\p{N}])/iu;
 const mixedMarket = /(?:\bglobal\b|\bworldwide\b|и\s+мир\p{L}*|странах\s+снг|и\s+снг|и\s+за\s+рубежом|международн\p{L}*\s+(?:выборк|исследован)|(?<![\p{L}\p{N}])(?:кита[йяюе]|сша|ес|индии|япони[яию]|коре[яию]|франци[яию]|великобритани[яию]|европ[аеуы]|china|india|japan|korea|france|europe)(?![\p{L}\p{N}]))/iu;
 
+const district = /(?:северо-кавказск|приволжск|дальневосточн|уральск|сибирск|северо-западн|центральн|южн)\p{L}* федеральн\p{L}* округ/iu;
+
 export function hasRussianGeography(text: string) {
-  return russianPlace.test(text) && !mixedMarket.test(text);
+  // A country inside an organisation name does not locate the sample.
+  const unquoted = text.replace(/«[^»]{1,140}»/gu, "");
+  return (russianPlace.test(unquoted) || district.test(unquoted)) && !mixedMarket.test(text);
+}
+
+export function hasStudySample(text: string) {
+  return /(?:провели|провел[аи]?|проведён).{0,80}(?:исследован|опрос)/iu.test(text) &&
+    /(?:охвативш|респондент|выборк)/iu.test(text);
+}
+
+export function needsSampleGeography(text: string) {
+  return hasStudySample(text) && /\d\s*%/u.test(text) && !hasRussianGeography(text) && !mixedMarket.test(text);
 }
 
 export function withRussianSearchFocus(query: string) {
@@ -14,8 +27,13 @@ export function withRussianSearchFocus(query: string) {
   return russianPlace.test(query) ? query : `Россия ${query}`;
 }
 
+export function normalizeMarketName(value?: string | null) {
+  const name = value?.trim();
+  return name && /^(?:россия|рф|российская федерация|russia|russian federation|ru)$/iu.test(name) ? RUSSIA : name;
+}
+
 export function sourceMarketRelevance(source: Source): NonNullable<Source["marketRelevance"]> {
-  const geography = source.geography?.trim();
+  const geography = normalizeMarketName(source.geography);
   if (!source.evidenceQuote || !geography || /невыясн|неизвест|не\s+(?:указ|установ)/iu.test(geography)) return "unconfirmed";
   if (geography !== RUSSIA) return russianPlace.test(geography) ? "unconfirmed" : "international";
   const quote = source.evidenceQuote;
@@ -25,17 +43,18 @@ export function sourceMarketRelevance(source: Source): NonNullable<Source["marke
   // page when the introduction identifies the Russian study and its sample.
   const excerpt = source.excerpt ?? "";
   if (source.addedPageExcerpt && ["primary_research", "report", "company_announcement"].includes(source.evidenceType) &&
-      /(?:провели|провел[аи]?|проведён).{0,80}(?:исследован|опрос)/iu.test(excerpt) &&
-      /(?:охвативш|респондент|выборк)/iu.test(excerpt) && hasRussianGeography(excerpt)) return "russia";
+      hasStudySample(excerpt) && hasRussianGeography(excerpt + " … " + (source.sampleExcerpt ?? ""))) return "russia";
   return "unconfirmed";
 }
 
 export function isRussianMarketEvidence(source: Source) {
   const quote = source.evidenceQuote ?? "";
   if (source.marketRelevance !== "russia" || source.evidenceType === "expert_opinion") return false;
+  // An unattributed market size without a segment cannot ground a product decision.
+  if (/^(?:в данный момент |сейчас |сегодня )?(?:объ[её]м рынка|рынок) (?:составляет|составил|оценивается в) \d/iu.test(quote)) return false;
   if (/(?:спрогнозир|прогнозир|по прогнозу|ожидается,? что|прошу вас|предложи\p{L}* (?:создать|ввести)|планиру\p{L}* (?:создать|запустить))/iu.test(quote)) return false;
   if (/(?:парламентарий|депутат|чиновник).{0,50}(?:прив[её]л|привела) статистик/iu.test(quote)) return false;
-  return /\d[\d,.]*(?:\s*%|\s+(?:(?:тыс\.|млн\.|млрд\.)\s+)?(?:рубл|руб\.|раз(?!\p{L})|отклик|ваканси|предложени|стажировок|заявок|резюме))/iu.test(quote);
+  return /\d[\d,.]*(?:\s*%|\s+(?:(?:тыс\.|тысяч(?:и|а)?|млн\.?|млрд\.?)\s+)?(?:рубл|руб\.|раз(?!\p{L})|отклик|ваканси|предложени|стажировок|заявок|резюме))/iu.test(quote);
 }
 
 export function showsMarketChange(source: Source) {

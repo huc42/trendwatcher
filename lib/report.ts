@@ -53,6 +53,7 @@ export function evidenceSummary(report: Research) {
   const covered = new Set(sources.map((s) => s.query).filter(Boolean));
   const angles = report.searchQueries.filter((q) => q.scope !== "international" && covered.has(q.query)).length;
   const label = !sources.length ? "Нет цитат для анализа"
+    : report.productTests?.length && sources.length === 1 ? "Одно наблюдение для проверки гипотезы"
     : !claims.length ? "Есть цитаты без аналитических выводов"
     : report.evidence?.sufficiency === "corroborated" ? "Несколько независимых наблюдений"
     : "Ограниченная доказательная база";
