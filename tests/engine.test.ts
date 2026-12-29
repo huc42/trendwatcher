@@ -744,3 +744,80 @@ test("Two observations from one publisher cannot establish a Russian trend", asy
     assert.equal(report.trends.length, trendCount);
   }
 });
+
+test("Explicit procurement questions reserve two searches for purchases and let API dates filter results", async () => {
+  const planned = [
+    { angle: "Прачечные", query: 'Новосибирск закупка жидкое средство для прачечной "2025"', scope: "russia" },
+    { angle: "Кухни", query: "тендер Новосибирск ополаскиватель профессиональных посудомоечных машин 2026", scope: "russia" },
+    { angle: "Сроки", query: "логистика профессиональной химии Новосибирск", scope: "russia" },
+  ];
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts++;
+    return chat({ queries: attempts === 1 ? [
+      ...planned.slice(1),
+      { angle: "Импорт", query: "Россия импорт бытовой химии Китай", scope: "russia" },
+    ] : planned });
+  };
+  const task = { ...input, question: "Найди примеры реальных закупок для оценки спроса на профессиональную химию в Новосибирске." };
+  const queries = await planQueries(task, {}, "2026-12-29", true);
+  assert.equal(attempts, 2);
+  assert.equal(queries.length, 3);
+  assert.ok(queries.every((query) => query.query.includes("Новосибирск")));
+  assert.ok(queries.every((query) => !/202[56]/.test(query.query)));
+});
+
+test("Russian procurement report surfaces a purchase lead and leaves unrelated costs out of demand analysis", async () => {
+  const task = { ...input, question: "Найди закупки моющих средств в Новосибирске и оцени спрос." };
+  const tender = "Цена контракта: 318 980,00 рублей.";
+  const docs = [
+    { title: "Тендер на поставку порошка для прачечной в Новосибирске", url: "https://trade.example/lot/3150",
+      content: tender, publishedDate: recent },
+    { title: "Сколько стоит открытие цеха в Новосибирске", url: "https://seller.example/cost",
+      content: "Для мини-цеха минимально подтверждаемая смета начинается от 164 000 рублей.", publishedDate: recent },
+  ];
+  globalThis.fetch = async (_, init) => {
+    const { messages } = JSON.parse(String(init?.body));
+    if (messages[1].content.includes("Публикации:\n")) return chat({ items: docs.map((_, i) => ({
+      id: `S1_${i+1}`, quoteIndex: 0, geography: "Россия", evidenceType: "report",
+    })) });
+    assert.ok(!messages[1].content.includes("164 000"));
+    return chat({ productTests: [] });
+  };
+  const report = await runResearch(task, () => {}, undefined, {
+    providers: [{id:"archive", label:"Archive", configured:()=>true, search:async()=>({hits:docs, costUsd:null, credits:null})}],
+    queries: [{angle: "Закупки",query:"Новосибирск закупка порошка"}], russianMarket:true, researchOnly:true,
+  });
+  assert.equal(report.sources.length, 2);
+  assert.equal(report.trends.length, 0);
+  assert.match(report.executiveSummary, /Найдены карточки закупок/);
+  const md = researchToMarkdown(report).split("## Что проверить")[0];
+  assert.match(md, /## Найденные закупки/);
+  assert.match(md, /trade\.example\/lot\/3150/);
+  assert.ok(!report.evidence?.findings.some(f=>f.statement.includes("164 000")));
+});
+
+test("A better duplicate listing survives a null model quote without becoming trend evidence", async () => {
+  const title = "Тендер на поставку порошка для прачечной в Новосибирске";
+  const subject = "Предмет контракта: Поставка порошка стирального для прачечной";
+  const lookup = (query: string) => query === "q1" ? "Обеспечение контракта: 5000 рублей." : subject + " [...] Дата публикации";
+  globalThis.fetch = async (_, init) => {
+    const prompt = JSON.parse(String(init?.body)).messages[1].content;
+    const items = JSON.parse(prompt.split("Публикации:\n")[1].split("\n\n")[0]);
+    return chat({ items: items.map(({ id }: { id: string }) => ({ id, relevant: false, quoteIndex: null })) });
+  };
+  const report = await runResearch({ ...input, question: "Найди примеры реальных закупок порошка в Новосибирске." }, () => {}, undefined, {
+    providers: [{id:"archive", label:"Archive", configured:()=>true, search:async (query)=>({
+      hits:[{title,url:"https://trade.example/lot/3150",content:lookup(query),publishedDate:recent}],costUsd:null,credits:null,
+    })}],
+    queries: [{angle:"Справка",query:"q1"}, {angle:"Закупки",query:"q2"}], russianMarket:true, researchOnly:true,
+  });
+  assert.equal(report.stats.duplicateUrls, 1);
+  assert.equal(report.sources.length, 1);
+  assert.equal(report.sources[0].query, "q2");
+  assert.match(report.executiveSummary, /Найдены карточки закупок/);
+  assert.match(researchToMarkdown(report), /Предмет контракта: Поставка порошка/);
+  assert.doesNotMatch(researchToMarkdown(report), /5000 рублей/);
+  assert.equal(report.trends.length, 0);
+  assert.equal(report.evidence?.findings.length, 0);
+});

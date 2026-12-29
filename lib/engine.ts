@@ -8,6 +8,7 @@ import { asksAboutMeasuredEffect, measuredEffectSummary, reviewEffects } from ".
 import { expandEffectSources } from "./effect-extraction";
 import { applyEnrichment, hitsToSources, sanitizeAnalysis, sanitizeCampaign, sanitizeCreative } from "./sanitize";
 import { RUSSIA, isRussianMarketEvidence, showsMarketChange, sourceMarketRelevance, withRussianSearchFocus } from "./russia-market";
+import { asksForProcurement, isProcurementContext, procurementExcerpt, procurementQuery } from "./procurement";
 import { productTestsFrom, testFormat, testTask } from "./product-test";
 import type { CampaignConcept, Research, ResearchEvent, ResearchInput, Source, Trend } from "./types";
 
@@ -76,6 +77,10 @@ function cleanSearchQuery(query: string) {
 }
 
 export async function planQueries(input: ResearchInput, context: ModelContext, asOf: string, russianMarket = false): Promise<Research["searchQueries"]> {
+  const procurement = russianMarket && asksForProcurement(input);
+  const procurementPlan = procurement
+    ? "Первые два российских запроса посвяти конкретным закупкам по двум разным сегментам покупателей. Для каждого назови конкретное смежное предложение, покупателя или его операцию и целевой город/область из вопроса. Включи слово закупка, тендер, контракт или договор. Сохрани в обоих запросах название отрасли или конкретного товара из смежной категории. Хотя бы один запрос выполни без ограничения site:. Например, для регионального поставщика упаковки это закупки тары переработчиками и закупки транспортных коробов распределительными центрами. Не повторяй текущий ассортимент как новый сегмент. Не добавляй год в строки поиска: период уже задан. В оставшихся запросах проверь сравнение условий поставки и альтернативу."
+    : "";
   const value = await callJson(
     {
       instructions:
@@ -87,6 +92,7 @@ export async function planQueries(input: ResearchInput, context: ModelContext, a
 Оставь минимум один запрос на первичный документ с наблюдениями, например статистический ряд, отчёт оператора, полевое исследование или данные закупок. Если вопрос об эффекте, отдельно ищи замер с метрикой, сравнением и сроком. Включи ракурс, который может обнаружить ограничения или опровергнуть ожидаемый тренд.
 ${russianMarket ? `Количественные выводы и продуктовые решения должны относиться к российскому рынку. Первые пять запросов: scope="russia", на русском, с российской географией и терминами, которыми люди и организации пользуются в России. Выдели один ракурс под первичные данные: используй site: и хорошо известный домен российского издателя статистики или оператора, релевантного задаче, плюс метрику и сегмент. Например, для трудоустройства подходят Росстат и исследования сервисов вакансий, если они измеряют нужную аудиторию. Другие ракурсы ищут поведение аудитории, опубликованные функции конкурентов и конкретные барьеры. Для продукта с указанным брендом ищи данные категории без его названия, кроме ракурса, которому оно необходимо. Шестой запрос: scope="international", ищи один релевантный зарубежный продуктовый эксперимент, исследование или кейс на подходящем языке. Международный материал нужен для идей и сопоставления, российский рынок остаётся единственным объектом исследования.` : localSearchLanguage(input.geography)}
 Для региональной B2B-задачи о спросе или новой нише выдели минимум один запрос на проверяемые покупки или закупки по городу или области. Используй конкретный товар или операцию клиента и слова «контракт», «закупка» или «итоги закупки». Сохраняй географию и ограничения бизнеса. Если сравниваешь импорт, ищи сроки, минимальный заказ и стоимость до склада для сопоставимого товара. Общий объём импорта не отвечает на вопрос о преимуществах местного поставщика.
+${procurementPlan}
 Регуляторные документы, рекламные страницы и общие обзоры ищи только там, где они помогают ответить на вопрос.
 Фильтр дат применяется поисковым API отдельно. Используй в запросе год, когда он полезен. При отсутствии бренда ищи категорию и не придумывай названия брендов. Не выдумывай названия источников или компаний ради запроса.
 Формат: {"queries":[{"angle":"<ракурс на русском>","query":"<поисковый запрос>"${russianMarket ? ',"scope":"russia|international"' : ""}}]}`,
@@ -99,7 +105,12 @@ ${russianMarket ? `Количественные выводы и продукто
           scope: z.enum(["russia", "international"]).optional() })).min(1).max(6),
       }).parse(raw);
       const seen = new Set<string>();
-      const distinct = queries.map((item) => ({ ...item, query: cleanSearchQuery(item.query) })).filter(({ query }) => {
+      const distinct = queries.map((item) => {
+        const query = procurement && item.scope === "russia"
+          ? item.query.replace(/(?<![\p{L}\p{N}])"?(?:19|20)\d{2}"?(?![\p{L}\p{N}])/gu, "")
+          : item.query;
+        return { ...item, query: cleanSearchQuery(query) };
+      }).filter(({ query }) => {
         const key = queryKey(query);
         if (!key || seen.has(key)) return false;
         seen.add(key);
@@ -112,6 +123,9 @@ ${russianMarket ? `Количественные выводы и продукто
         });
         const uniqueDomestic = [...new Map(domestic.map((item) => [queryKey(item.query), item])).values()].slice(0, 5);
         if (uniqueDomestic.length < 3) throw new EngineError("BAD_JSON", "Планировщик не вернул достаточно разных запросов по России.");
+        if (procurement && (uniqueDomestic.filter((item) => procurementQuery(item.query)).length < 2 ||
+            !uniqueDomestic.some((item) => procurementQuery(item.query) && !/site:/iu.test(item.query))))
+          throw new EngineError("BAD_JSON", "Планировщик не вернул два запроса по закупкам.");
         const international = distinct.find((item) => item.scope === "international");
         return international ? [...uniqueDomestic, international] : uniqueDomestic;
       }
@@ -188,7 +202,10 @@ function analysisWithinWindow(source: Source, from: string, to: string, russianM
 export async function analyzeEvidence(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string, researchOnly = false, russianMarket = false) {
   const measure = asksAboutMeasuredEffect(input.question);
   const from = startDate(asOf, input.periodDays);
-  if (russianMarket) sources = sources.filter(isRussianMarketEvidence);
+  if (russianMarket) {
+    const procurement = asksForProcurement(input);
+    sources = sources.filter((source) => isRussianMarketEvidence(source) && (!procurement || !isProcurementContext(source)));
+  }
   const usable = sources.filter((s) => analysisWithinWindow(s, from, asOf, russianMarket));
   // A single publication cannot establish an independent trend. Use the same
   // model budget to propose an experiment without asking for scores or a paraphrase.
@@ -393,10 +410,13 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     throw new EngineError("SEARCH_FAILED", "Поисковый сервис не ответил ни на один запрос. Попробуйте повторить позже.");
   }
   const all = results.flat();
+  const procurement = russianMarket && asksForProcurement(input);
   // Interleave search ranks so that each angle can contribute before the report source cap.
   const ranked = Array.from({ length: Math.max(...results.map((r) => r.length), 0) },
     (_, rank) => results.flatMap((list) => list[rank] ? [list[rank]] : [])).flat();
-  const { kept, duplicates } = dedupeSources(ranked.sort((a, b) => Number(!!b.excerpt) - Number(!!a.excerpt)));
+  const { kept, duplicates } = dedupeSources(ranked.sort((a, b) =>
+    (procurement ? Number(!!procurementExcerpt(b)) - Number(!!procurementExcerpt(a)) : 0) ||
+    Number(!!b.excerpt) - Number(!!a.excerpt)));
   // Period filter: drop publications with a known date older than the period (unknown dates are kept and flagged).
   const inPeriod = kept.filter((s) => !s.publishedAt || (s.publishedAt >= from && s.publishedAt <= to));
   const outOfPeriod = kept.length - inPeriod.length;
@@ -421,7 +441,17 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     for (const source of sources) source.marketRelevance = sourceMarketRelevance(source);
   }
   const { unprocessed } = enriched;
-  const evidenceSources = enriched.sources.filter((s) => s.evidenceQuote && (!russianMarket || isRussianMarketEvidence(s)));
+  if (procurement) {
+    // Preserve a specific listing even if the classifier finds no valid market
+    // measurement. Restore it only as a lead and never mint a finding.
+    const sourceIds = new Set(sources.map((source) => source.id));
+    for (const source of capped.filter(procurementExcerpt)) {
+      if (!sourceIds.has(source.id)) sources.push(source);
+    }
+  }
+  const purchaseLeads = procurement ? sources.filter(procurementExcerpt) : [];
+  const evidenceSources = enriched.sources.filter((s) => s.evidenceQuote &&
+    (!russianMarket || isRussianMarketEvidence(s)) && (!procurement || !isProcurementContext(s)));
   emit({ type: "stage", stage: "extract", status: "done", detail: `${evidenceSources.length} публикаций с дословной цитатой` });
 
   emit({ type: "stage", stage: "cluster", status: "running", detail: "Группировка цитат в наблюдения и тренды" });
@@ -486,6 +516,10 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     ? measuredEffectSummary(analysis.evidence.effectReview)
     : russianMarket && analysis.observations.length === 1 && !analysis.trends.length && analysis.productTests.length
       ? "Есть основание для одного эксперимента. Данных для вывода о рыночном тренде пока недостаточно."
+    : procurement && !analysis.trends.length && !interpretations.length
+      ? purchaseLeads.length
+        ? `Найдены карточки закупок (${purchaseLeads.length}). Их можно использовать как зацепки для проверки спроса. Для вывода о динамике нужны сопоставимые закупки за разные периоды. Для выбора ниши сравните предмет, фактические цены и сроки поставки.`
+        : "Подходящих карточек закупок среди проверенных публикаций нет. Для выбора ниши нужны данные о том, кто покупает, что закупает и на каких условиях."
     : interpretations.length
       ? interpretations.slice(0, 3).map((f) => `${f.statement} [${f.sourceIds.join(", ")}]`).join(" ")
       : analysis.evidence.sufficiency === "insufficient"
@@ -508,6 +542,9 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     ...(russianMarket ? { productTests: analysis.productTests } : {}),
     limitations: [
       ...analysis.limitations,
+      ...(procurement && sources.some(isProcurementContext)
+        ? ["Общие данные об импорте, промышленности и расходах поставщика оставлены для контекста. По ним нельзя сделать вывод о спросе на конкретный товар."]
+        : []),
       ...(analysisInterrupted ? ["Исследование завершилось частичным отчётом из-за сбоя модели. Непроверенные фрагменты не использованы в выводах."] : []),
       ...(!analysisInterrupted && analysis.evidence.sufficiency === "insufficient" ? [russianMarket
         ? "Не найдено пригодных цитат с подтверждённой привязкой к России. Для вывода о рынке нужны российские данные."

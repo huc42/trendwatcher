@@ -11,6 +11,7 @@ import { cn } from "@/lib/cn";
 import { useResearch } from "@/lib/store";
 import { ResearchEvidence } from "@/components/ResearchEvidence";
 import { reviseHref } from "@/lib/routes";
+import { asksForProcurement, procurementExcerpt } from "@/lib/procurement";
 import { publicSourceUrl } from "@/lib/report";
 import { findResearchExample } from "@/lib/research-example";
 
@@ -26,6 +27,7 @@ function Dashboard() {
   const k = researchKpis(research);
   const russianResearch = research.searchQueries.some((q) => q.scope === "russia");
   const productTests = research.productTests ?? [];
+  const purchaseLeads = asksForProcurement(research.input) ? research.sources.filter(procurementExcerpt).slice(0, 4) : [];
   const kpis = [
     { label: "Тренды", value: k.trends, icon: TrendingUp, hint: "Кандидаты для дальнейшей проверки" },
     { label: "Публикации", value: k.publications, icon: FileText, hint: `Уникальные после удаления дублей URL; в трендах — ${k.publicationsInTrends}` },
@@ -60,6 +62,25 @@ function Dashboard() {
         </Card>
         <p className="mt-2 text-xs text-ink-4 md:hidden">Пять публикаций об одном исследовании — одно независимое наблюдение; перепечатки не усиливают тренд.</p>
       </section>}
+
+      {purchaseLeads.length > 0 && (
+        <section className="mb-10" aria-label="Найденные закупки">
+          <SectionTitle title="Найденные закупки" />
+          <p className="mb-3 text-sm text-ink-3">Откройте карточку, чтобы сверить товар, цену и статус договора. Само объявление о закупке не подтверждает поставку.</p>
+          <div className="grid gap-3">
+            {purchaseLeads.map((source) => {
+              const url = publicSourceUrl(source.url);
+              if (!url) return null;
+              return (
+                <Card key={source.id} className="p-5">
+                  <a href={url} target="_blank" rel="noopener noreferrer" className="font-medium text-accent-ink underline underline-offset-2">{source.title}</a>
+                  <blockquote className="mt-2 text-sm text-ink-3">{procurementExcerpt(source)}</blockquote>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {productTests.length > 0 && (
         <section className="mb-10" aria-label="Что проверить в продукте">
