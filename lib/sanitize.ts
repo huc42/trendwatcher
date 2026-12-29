@@ -150,7 +150,8 @@ export function applyEnrichment(raw: unknown, sources: Source[], measuredEffect 
         : { ...s, signal: "Описание сигнала недоступно (модель не обработала публикацию)." },
     );
   }
-  return { sources: kept, irrelevant, unprocessed: sources.filter((s) => !byId.has(s.id)).length };
+  const missed = sources.filter((s) => !byId.has(s.id));
+  return { sources: kept, irrelevant, unprocessed: missed.length, missed };
 }
 
 /* ---------- Analysis (clustering + scoring) ---------- */

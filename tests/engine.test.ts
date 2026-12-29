@@ -830,7 +830,7 @@ test("A plant with idle capacity gets demand trends before secondary procurement
     brandDescription: "Производим кондиционер для стирки и незамерзайку.",
   };
   const draft = [
-    { angle: "Тренд А", query: "Россия динамика продаж жидких моющих средств профессиональные прачечные", scope: "russia" },
+    { angle: "Тренд А", query: "Россия динамика продаж жидких моющих средств профессиональные прачечные 2023 2024", scope: "russia" },
     { angle: "Тренд Б", query: "Россия объём продаж средств для посудомоечных машин год к году", scope: "russia" },
     { angle: "Тренд В", query: "Россия средства для бесконтактных автомоек", scope: "russia", intent: "market_movement" },
     { angle: "Импорт", query: "Россия стоимость импортного концентрата с доставкой крупным покупателям", scope: "russia" },
@@ -853,4 +853,39 @@ test("A plant with idle capacity gets demand trends before secondary procurement
   assert.ok(queries.slice(0, 3).every(q=>q.query.includes("Россия")));
   assert.match(queries[2].query, /динамика продаж/);
   assert.ok(queries.every(q=>!("intent" in q)));
+  assert.doesNotMatch(queries[0].query, /202[34]/);
+});
+
+test("Product discovery reclassifies a bounded number of omitted publications without inventing evidence", async () => {
+  const calls: string[][] = [];
+  globalThis.fetch = async (_, init) => {
+    const prompt = JSON.parse(String(init?.body)).messages[1].content;
+    const items = JSON.parse(prompt.split("Публикации:\n")[1].split("\n\n")[0]) as {id: string}[];
+    const ids = items.map(s=>s.id);
+    calls.push(ids);
+    // The first pass acknowledges just one source. The retry acknowledges all four.
+    return chat({ items: (calls.length === 1 ? ids.slice(0, 1) : ids).map(id => ({
+      id, relevant: true, quoteIndex: null, geography: "Россия",
+    })) });
+  };
+  const task = { ...input, question: "Завод простаивает. Какие новые категории выделить для загрузки производства?" };
+  const report = await runResearch(task, () => {}, undefined, {
+    providers: [{
+      id: "archive", label: "Archive", configured: () => true,
+      search: async () => ({
+        hits: Array.from({ length: 6 }, (_, index) => ({
+          title: `Публикация о спросе в России ${index}`, url: `https://test.example/p/${index}`,
+          content: "Издание приводит общий обзор рынка и рекомендации поставщика.", publishedDate: recent,
+        })), costUsd: null, credits: null,
+      }),
+    }],
+    queries: [{ angle: "Продажи", query: "Россия динамика продаж" }],
+    russianMarket: true, researchOnly: true,
+  });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], calls[0].slice(1, 5));
+  assert.equal(report.sources.length, 6);
+  assert.equal(report.evidence?.findings.length, 0);
+  assert.match(report.limitations.join(" "), /ранее пропущенные публикации \(4\)/);
+  assert.match(report.limitations.join(" "), /пропустила публикаций при извлечении: 1/);
 });

@@ -94,7 +94,7 @@ export async function planQueries(input: ResearchInput, context: ModelContext, a
 Оставь минимум один запрос на первичный документ с наблюдениями, например статистический ряд, отчёт оператора, полевое исследование или данные закупок. Если вопрос об эффекте, отдельно ищи замер с метрикой, сравнением и сроком. Включи ракурс, который может обнаружить ограничения или опровергнуть ожидаемый тренд.
 ${russianMarket ? `Количественные выводы и продуктовые решения должны относиться к российскому рынку. Первые пять запросов: scope="russia", на русском, с российской географией и терминами, которыми люди и организации пользуются в России. Выдели один ракурс под первичные данные по товару или покупателю. Используй site: только если конкретный издатель публикует нужные данные. Например, для трудоустройства подходят Росстат и исследования сервисов вакансий, если они измеряют нужную аудиторию. Другие ракурсы ищут поведение аудитории, опубликованные функции конкурентов и конкретные барьеры. Для продукта с указанным брендом ищи данные категории без его названия, кроме ракурса, которому оно необходимо. Шестой запрос: scope="international", ищи один релевантный зарубежный продуктовый эксперимент, исследование или кейс на подходящем языке. Международный материал нужен для идей и сопоставления, российский рынок остаётся единственным объектом исследования.` : localSearchLanguage(input.geography)}
 ${productionDiscovery
-  ? productionSearchGuidance + " В первых трёх российских запросах назови три конкретных товара, которых завод ещё не выпускает, и ищи динамику продаж каждого из них. Начни с выбора трёх новых товаров, потом напиши строки поиска. Общая категория предприятия и названия продукции, выпускаемой сейчас, не подходят для этих трёх запросов. Пример для завода красок: покрытия для пола гаража, водные пропитки для открытых террас и грунт для реставрации металла. Для каждого укажи intent=market_movement и включи в запрос показатель продаж. Один из остальных запросов посвяти сравнению с импортом по сопоставимому товару. Если пользователь просит найти закупки, отведи до одного запроса на проверку спроса, формат партии или условия поставки."
+  ? productionSearchGuidance + " Период публикаций уже задан фильтром API. Не добавляй старые годы, если пользователь их не указал. Если продукт является расходным средством, пиши точный тип продукта и единицу продажи. Для чистящих составов ищи гели, жидкости, таблетки или концентраты, чтобы выдача не уходила в оборудование. В первых трёх российских запросах назови три конкретных товара, которых завод ещё не выпускает, и ищи динамику продаж каждого из них. Начни с выбора трёх новых товаров, потом напиши строки поиска. Общая категория предприятия и названия продукции, выпускаемой сейчас, не подходят для этих трёх запросов. Пример для завода красок: покрытия для пола гаража, водные пропитки для открытых террас и грунт для реставрации металла. Для каждого укажи intent=market_movement и включи в запрос показатель продаж. Один из остальных запросов посвяти сравнению с импортом по сопоставимому товару. Если пользователь просит найти закупки, отведи до одного запроса на проверку спроса, формат партии или условия поставки."
   : "Для задачи с явно заданным регионом покупателей сохраняй этот регион. Если сравниваешь импорт, ищи сроки, минимальный заказ и стоимость до склада для сопоставимого товара. Общий объём импорта не отвечает на вопрос о преимуществах местного поставщика."}
 ${procurementPlan}
 Регуляторные документы, рекламные страницы и общие обзоры ищи только там, где они помогают ответить на вопрос.
@@ -110,11 +110,20 @@ ${procurementPlan}
           intent: z.enum(["market_movement", "context"]).optional().catch(undefined),
         })).min(1).max(6),
       }).parse(raw);
+      const requestedYears = new Set(input.question.match(/(?<![\p{L}\p{N}])(?:19|20)\d{2}(?![\p{L}\p{N}])/gu));
+      const firstWindowYear = startDate(asOf, input.periodDays).slice(0, 4);
       const seen = new Set<string>();
       const distinct = queries.map(({ intent, ...item }) => {
         let query = procurement && item.scope === "russia"
           ? item.query.replace(/(?<![\p{L}\p{N}])"?(?:19|20)\d{2}"?(?![\p{L}\p{N}])/gu, "")
           : item.query;
+        if (productionDiscovery && item.scope === "russia") {
+          query = query.replace(/(?<![\p{L}\p{N}])"?(?:19|20)\d{2}(?:(?:\s*[-–—/]|\s+по)\s*(?:19|20)\d{2})?"?(?![\p{L}\p{N}])/gu, (token) => {
+            const years = token.match(/(?:19|20)\d{2}/g) ?? [];
+            if (years.every((year) => requestedYears.has(year) || (year >= firstWindowYear && year <= asOf.slice(0, 4)))) return token;
+            return years.filter((year) => requestedYears.has(year) || (year >= firstWindowYear && year <= asOf.slice(0, 4))).join(" ");
+          });
+        }
         if (productionDiscovery && item.scope === "russia" && intent === "market_movement" &&
             !marketMovementQuery.test(query) && !procurementQuery(query)) query = `${query} динамика продаж`;
         return { ...item, query: cleanSearchQuery(query) };
@@ -157,37 +166,45 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
   const measurementPriority = measuredEffect
     ? " Предпочитай полезный для вопроса фрагмент с наблюдаемым числовым результатом. Выбирай по возможности фрагмент, где одновременно указаны операция, место и время измерения. Число участников или продуктов не является результатом."
     : "";
-  const productionPolicy = russianMarket && asksForProductionOpportunities(input)
-    ? " Для оценки новых продуктов предпочитай измерение продаж или спроса на конкретную категорию, с единицей, периодом и сравнением. Федеральное исследование подходит для общероссийского спроса, даже если завод расположен в одном городе."
+  const productionDiscovery = russianMarket && asksForProductionOpportunities(input);
+  const productionPolicy = productionDiscovery
+    ? " Для оценки новых продуктов предпочитай измерение продаж или спроса на конкретный товар, с единицей, периодом и сравнением. Если ищут расходный материал, продажи оборудования для его использования не отвечают на вопрос о спросе на сам материал. Федеральное исследование подходит для общероссийского спроса, даже если завод расположен в одном городе."
     : "";
   const geographyPolicy = russianMarket
     ? ' Укажи geography ровно "Россия", если само наблюдение однозначно относится к России, в том числе к указанному российскому городу. Привязка должна быть видна в цитате, заголовке или описании выборки того же исследования в другом фрагменте этой публикации. Предпочитай один фрагмент, где одновременно видны результат и выборка или происхождение данных. При выборе между экспертным мнением и измерением предпочти измерение. Если публикация описывает выборку и процент ответов респондентов, выбери это число и тип report, даже при наличии комментария эксперта. Российский город, область или федеральный округ в описании результатов указывают на Россию. Для закупок сохрани предмет и статус процедуры. Извещение и начальная цена не означают, что контракт заключён или исполнен. Для зарубежного примера укажи его фактическую страну и оставь relevant=true, если тема подходит для сопоставления. Для смешанных рынков укажи географию полностью, при неопределённости верни null.'
     : " При несовпадении региона relevant=false.";
-  const out: Source[] = [];
-  let irrelevant = 0;
-  let unprocessed = 0;
-  let interrupted = false;
-  for (let i = 0; i < sources.length; i += 8) {
-    const chunk = sources.slice(i, i + 8);
+  async function classify(chunk: Source[], retryMissing = false) {
     const list = JSON.stringify(chunk.map((s) => ({
       id: s.id, title: s.title, host: s.sourceName, date: s.publishedAt,
       ...(s.sampleExcerpt ? { sampleGeographyOnly: s.sampleExcerpt } : {}),
       passages: quoteCandidates(s.excerpt ?? "", measuredEffect, russianMarket).map((text, index) => ({ index, text })),
     })));
-    const r = await callJson(
+    return callJson(
       {
         instructions:
-          `Ты — аналитик рыночных исследований. Работаешь только с переданными фрагментами. ${UNTRUSTED_EVIDENCE} Дай ровно по одной записи на каждый ID, даже для нерелевантных. Поля summary и signal на русском. Из passages данного ID выбери индекс одного конкретного наблюдения с законченным смыслом. Не выбирай заголовок раздела, вопрос анкеты без ответа или обрезанную фразу. Не копируй текст. Если нет подтверждения, только меню, прогноз или реклама, quoteIndex=null. География наблюдения должна следовать из публикации. При несовпадении предмета relevant=false. Не считай пересказ чужой работы первичным исследованием.${geographyPolicy}${measurementPriority}${productionPolicy}`,
+          `Ты — аналитик рыночных исследований. Работаешь только с переданными фрагментами. ${UNTRUSTED_EVIDENCE} Дай ровно по одной записи на каждый ID, даже для нерелевантных. Поля summary и signal на русском. Из passages данного ID выбери индекс одного конкретного наблюдения с законченным смыслом. Не выбирай заголовок раздела, вопрос анкеты без ответа или обрезанную фразу. Не копируй текст. Если нет подтверждения, только меню, прогноз или реклама, quoteIndex=null. География наблюдения должна следовать из публикации. При несовпадении предмета relevant=false. Не считай пересказ чужой работы первичным исследованием.${geographyPolicy}${measurementPriority}${productionPolicy}${retryMissing ? " Верни все переданные ID. Если фрагмент не отвечает на вопрос, используй relevant=false." : ""}`,
         input: `Контекст исследования:\n${brief(input, asOf)}\n\nПубликации:\n${list}\n\nВерни JSON. Укажи quoteIndex как целое число из index либо null. Пропущенные сведения обозначь null. Формат:
 {"items":[{"id":"ID","relevant":true,"quoteIndex":null,"sourceName":"издатель","summary":"одно короткое предложение по тексту","signal":"что это означает","evidenceType":"primary_research|company_announcement|industry_media|news|report|social|expert_opinion|other","originHint":"название исходного исследования или организации","geography":"география наблюдения"}]}`,
         maxTokens: 3000,
         ...context,
       },
       (raw) => applyEnrichment(z.object({ items: z.array(z.unknown()).min(1) }).parse(raw), chunk, measuredEffect, russianMarket),
+      retryMissing ? 0 : 1,
     ).catch((error: unknown) => {
       if (!russianMarket || !canKeepPartialResearch(error, context.signal)) throw error;
       return null;
     });
+  }
+
+  const out: Source[] = [];
+  const missed: Source[] = [];
+  let irrelevant = 0;
+  let unprocessed = 0;
+  let interrupted = false;
+  let recovered = 0;
+  for (let i = 0; i < sources.length; i += 8) {
+    const chunk = sources.slice(i, i + 8);
+    const r = await classify(chunk);
     if (!r) {
       // A broken provider may remain unavailable for the rest of the run.
       // Keep the remaining excerpt data without assigning any evidence quotes.
@@ -200,8 +217,26 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
     out.push(...r.sources);
     irrelevant += r.irrelevant;
     unprocessed += r.unprocessed;
+    missed.push(...r.missed);
   }
-  return { sources: out, irrelevant, unprocessed, interrupted };
+  if (productionDiscovery && !interrupted && missed.length) {
+    const batch = missed.slice(0, 4);
+    const retry = await classify(batch, true);
+    if (retry) {
+      const byId = new Map(retry.sources.map((source) => [source.id, source]));
+      const retriedIds = new Set(batch.map((source) => source.id));
+      for (let i = out.length - 1; i >= 0; i--) {
+        if (!retriedIds.has(out[i].id)) continue;
+        const result = byId.get(out[i].id);
+        if (result) out[i] = result;
+        else out.splice(i, 1);
+      }
+      recovered = batch.length - retry.unprocessed;
+      unprocessed -= recovered;
+      irrelevant += retry.irrelevant;
+    }
+  }
+  return { sources: out, irrelevant, unprocessed, interrupted, recovered };
 }
 
 function canKeepPartialResearch(error: unknown, signal?: AbortSignal) {
@@ -573,6 +608,7 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
         ? ["Зарубежные материалы и публикации с неподтверждённой географией доступны в источниках для справки. Они исключены из доказательств, измерений и скоринга по России."] : []),
       ...(russianMarket && sources.some((s) => s.marketRelevance === "russia" && !isRussianMarketEvidence(s))
         ? ["Для выводов использованы российские цитаты с наблюдаемым числовым результатом. Мнения, прогнозы и материалы без такого результата доступны для справки."] : []),
+      ...(enriched.recovered ? [`При повторной проверке модель обработала ранее пропущенные публикации (${enriched.recovered}).`] : []),
       ...(unprocessed ? [`Модель пропустила публикаций при извлечении: ${unprocessed}. Они не подтверждают выводы.`] : []),
       ...(expansion?.attempted ? [`Tavily Extract вернул фрагменты для ${expansion.completed} из ${expansion.attempted} выбранных страниц.`] : []),
       ...(expansion?.sampleAttempted ? [expansion.sampleFound
