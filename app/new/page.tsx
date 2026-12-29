@@ -223,14 +223,14 @@ function StudioForm() {
               </Field>
             </div>
             <details className="rounded-lg border border-line open:bg-paper/40" open={Boolean(challenge || (revision && (form.brandDescription || form.audience || form.targetAction))) || undefined}>
-              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Аудитория, цель и контекст</summary>
+              <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Аудитория и контекст</summary>
               <div className="space-y-4 px-4 pb-4">
                 <Field label="Целевая аудитория" optional>
                   <input maxLength={500} className={inputCls} value={form.audience} onChange={(e) => set("audience", e.target.value)} placeholder="Например, рекрутеры в крупных компаниях" />
                 </Field>
-                <Field label="Какое действие пользователя важно для продукта?" optional>
-                  <input maxLength={180} className={inputCls} value={form.targetAction ?? ""} onChange={(e) => set("targetAction", e.target.value)} placeholder="Пользователь оформил заказ" />
-                  <p className="mt-1 text-xs text-ink-3">Укажите действие, доступное и в текущей версии. По нему сравним две группы.</p>
+                <Field label="Метрика для эксперимента" optional>
+                  <input maxLength={180} className={inputCls} value={form.targetAction ?? ""} onChange={(e) => set("targetAction", e.target.value)} />
+                  <p className="mt-1 text-xs text-ink-3">Заполните, если хотите проверить конкретное действие в будущем эксперименте. Поиск работает и без этого поля.</p>
                 </Field>
                 <Field label="Позиционирование бренда" optional>
                   <textarea maxLength={1000} className={cn(inputCls, "min-h-[64px] resize-y")} value={form.brandDescription} onChange={(e) => set("brandDescription", e.target.value)} placeholder="Что важно учесть при анализе бренда" />
