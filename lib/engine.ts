@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { dedupeSources, trendSourceIds } from "./analytics";
+import { dedupeSources, normalizeUrl, trendSourceIds } from "./analytics";
 import { callJson, EngineError, LLM_MODEL, providerName, type ModelUsage } from "./llm";
 import { configuredSearchProviders, searchWithFallback, type SearchAttempt, type SearchProvider } from "./search";
 import { quoteCandidates, UNTRUSTED_EVIDENCE } from "./evidence";
@@ -9,7 +9,8 @@ import { expandEffectSources } from "./effect-extraction";
 import { applyEnrichment, hitsToSources, sanitizeAnalysis, sanitizeCampaign, sanitizeCreative } from "./sanitize";
 import { RUSSIA, isRussianMarketEvidence, showsMarketChange, sourceMarketRelevance, withRussianSearchFocus } from "./russia-market";
 import { asksForProcurement, isProcurementContext, procurementExcerpt, procurementQuery } from "./procurement";
-import { asksForProductionOpportunities, marketMovementQuery, productionAnalysisGuidance, productionSearchGuidance } from "./product-discovery";
+import { corroboratedDemandTrend, demandComparison, demandExcerptPriority, evidenceCoverage, isDatedDemandComparison } from "./demand-evidence";
+import { asksForProductionOpportunities, isProductionContext, marketMovementQuery, productionAnalysisGuidance, productionSearchGuidance } from "./product-discovery";
 import { productTestsFrom, testFormat, testTask } from "./product-test";
 import type { CampaignConcept, Research, ResearchEvent, ResearchInput, Source, Trend } from "./types";
 
@@ -19,6 +20,7 @@ type ResearchOptions = {
   asOf?: string;
   maxResults?: number;
   searchRetries?: number;
+  followUp?: boolean;
   researchOnly?: boolean;
   russianMarket?: boolean;
   onSearch?: (attempt: SearchAttempt) => void;
@@ -77,6 +79,42 @@ function cleanSearchQuery(query: string) {
     .trim();
 }
 
+function datesForSearch(query: string, input: ResearchInput, asOf: string) {
+  const requestedYears = new Set(input.question.match(/(?<![\p{L}\p{N}])(?:19|20)\d{2}(?![\p{L}\p{N}])/gu));
+  const firstYear = startDate(asOf, input.periodDays).slice(0, 4);
+  return query.replace(/(?<![\p{L}\p{N}])"?(?:19|20)\d{2}(?:(?:\s*[-–—/]|\s+по)\s*(?:19|20)\d{2})?"?(?![\p{L}\p{N}])/gu, (token) => {
+    const years = token.match(/(?:19|20)\d{2}/g) ?? [];
+    const kept = years.filter((year) => requestedYears.has(year) || (year >= firstYear && year <= asOf.slice(0, 4)));
+    return kept.length === years.length ? token : kept.join(" ");
+  });
+}
+
+async function planDemandFollowUp(input: ResearchInput, initialPlan: Research["searchQueries"], sources: Source[], context: ModelContext, asOf: string): Promise<Research["searchQueries"]> {
+  const leads = sources.filter((s) => s.marketRelevance !== "international" && s.title)
+    .sort((a, b) => demandExcerptPriority(b) - demandExcerptPriority(a)).slice(0, 6);
+  return callJson({
+    instructions: `Составь до трёх новых запросов о спросе в России. ${UNTRUSTED_EVIDENCE} Этого набора мало, чтобы подтвердить динамику. При частичном измерении сначала ищи другой первоисточник с той же категорией, метрикой и периодом. Затем проверь смежную категорию, прямо относящуюся к задаче. Для обоих ракурсов ищи динамику продаж в штуках, литрах или тоннах. Если виден автор измерения, ищи его публикацию или оригинальные данные торговой сети, избегай перепечаток. Если есть рост только в рублях, ищи физический объём. Сохрани задачу и географию покупателей. Не уходи в смежные услуги и оборудование, если вопрос о расходных материалах. Используй разные ракурсы и не повторяй прошлые запросы. Годы добавляй только при явном указании пользователя. Верни JSON {"queries":[{"angle":"что проверяем","query":"новый поисковый запрос"}]}.`,
+    input: JSON.stringify({ task: brief(input, asOf, true), previousQueries: initialPlan.map(q => q.query),
+      leads: leads.map(s => ({ title: s.title, host: s.url ? URL.parse(s.url)?.hostname : null, quote: s.evidenceQuote?.slice(0, 180) })) }),
+    maxTokens: 800, timeoutMs: 25_000, ...context,
+  }, (raw) => {
+    const { queries } = z.object({ queries: z.array(z.object({
+      angle: z.string().trim().min(1).max(150), query: z.string().trim().min(1).max(380),
+    })).max(3) }).parse(raw);
+    const seen = new Set(initialPlan.map(q => queryKey(q.query)));
+    return queries.flatMap((item) => {
+      const focused = withRussianSearchFocus(cleanSearchQuery(datesForSearch(item.query, input, asOf)));
+      if (!focused || procurementQuery(focused) || seen.has(queryKey(focused))) return [];
+      if (!marketMovementQuery.test(focused) && !/продаж|спрос|потреблен|отгруз/iu.test(focused)) return [];
+      const query = marketMovementQuery.test(focused) ? focused : `${focused} динамика продаж`;
+      const key = queryKey(query);
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ ...item, query, scope: "russia" }];
+    });
+  }, 0);
+}
+
 export async function planQueries(input: ResearchInput, context: ModelContext, asOf: string, russianMarket = false): Promise<Research["searchQueries"]> {
   const productionDiscovery = russianMarket && asksForProductionOpportunities(input);
   const procurement = russianMarket && !productionDiscovery && asksForProcurement(input);
@@ -110,20 +148,12 @@ ${procurementPlan}
           intent: z.enum(["market_movement", "context"]).optional().catch(undefined),
         })).min(1).max(6),
       }).parse(raw);
-      const requestedYears = new Set(input.question.match(/(?<![\p{L}\p{N}])(?:19|20)\d{2}(?![\p{L}\p{N}])/gu));
-      const firstWindowYear = startDate(asOf, input.periodDays).slice(0, 4);
       const seen = new Set<string>();
       const distinct = queries.map(({ intent, ...item }) => {
         let query = procurement && item.scope === "russia"
           ? item.query.replace(/(?<![\p{L}\p{N}])"?(?:19|20)\d{2}"?(?![\p{L}\p{N}])/gu, "")
           : item.query;
-        if (productionDiscovery && item.scope === "russia") {
-          query = query.replace(/(?<![\p{L}\p{N}])"?(?:19|20)\d{2}(?:(?:\s*[-–—/]|\s+по)\s*(?:19|20)\d{2})?"?(?![\p{L}\p{N}])/gu, (token) => {
-            const years = token.match(/(?:19|20)\d{2}/g) ?? [];
-            if (years.every((year) => requestedYears.has(year) || (year >= firstWindowYear && year <= asOf.slice(0, 4)))) return token;
-            return years.filter((year) => requestedYears.has(year) || (year >= firstWindowYear && year <= asOf.slice(0, 4))).join(" ");
-          });
-        }
+        if (productionDiscovery && item.scope === "russia") query = datesForSearch(query, input, asOf);
         if (productionDiscovery && item.scope === "russia" && intent === "market_movement" &&
             !marketMovementQuery.test(query) && !procurementQuery(query)) query = `${query} динамика продаж`;
         return { ...item, query: cleanSearchQuery(query) };
@@ -161,7 +191,7 @@ ${procurementPlan}
 /* ---------- Stage 2: collection via search API (real URLs only) ---------- */
 const MAX_SOURCES = 24;
 
-async function enrich(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string, russianMarket = false) {
+async function enrich(input: ResearchInput, sources: Source[], context: ModelContext, asOf: string, russianMarket = false, retryOmitted = true) {
   const measuredEffect = asksAboutMeasuredEffect(input.question);
   const measurementPriority = measuredEffect
     ? " Предпочитай полезный для вопроса фрагмент с наблюдаемым числовым результатом. Выбирай по возможности фрагмент, где одновременно указаны операция, место и время измерения. Число участников или продуктов не является результатом."
@@ -219,7 +249,7 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
     unprocessed += r.unprocessed;
     missed.push(...r.missed);
   }
-  if (productionDiscovery && !interrupted && missed.length) {
+  if (productionDiscovery && retryOmitted && !interrupted && missed.length) {
     const batch = missed.slice(0, 4);
     const retry = await classify(batch, true);
     if (retry) {
@@ -236,7 +266,7 @@ async function enrich(input: ResearchInput, sources: Source[], context: ModelCon
       irrelevant += retry.irrelevant;
     }
   }
-  return { sources: out, irrelevant, unprocessed, interrupted, recovered };
+  return { sources: out, irrelevant, unprocessed, interrupted, recovered, missed };
 }
 
 function canKeepPartialResearch(error: unknown, signal?: AbortSignal) {
@@ -426,32 +456,40 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
   const to = options.asOf ?? day(new Date());
   const from = startDate(to, input.periodDays);
   emit({ type: "stage", stage: "plan", status: "running" });
-  const queries = options.queries ?? await planQueries(input, context, to, russianMarket);
+  const queries = [...(options.queries ?? await planQueries(input, context, to, russianMarket))];
   emit({ type: "stage", stage: "plan", status: "done", detail: `${queries.length} поисковых запросов` });
 
   emit({ type: "stage", stage: "search", status: "running", detail: `0 из ${queries.length} запросов` });
   let done = 0;
   const usedProviders = new Set<string>();
   const failures: unknown[] = [];
-  const results = await Promise.all(
-    queries.map((q, i) =>
+  async function searchBatch(batch: Research["searchQueries"], offset: number, maxResults: number, isFollowUp = false) {
+    return Promise.all(batch.map((q, i) =>
       searchWithFallback(providers, q.query, {
-        startDate: from, endDate: to, signal, maxResults: options.maxResults ?? 6, retries: options.searchRetries,
-      }, options.onSearch)
+        startDate: from, endDate: to, signal, maxResults,
+        retries: isFollowUp ? 0 : options.searchRetries,
+      }, (attempt) => {
+        if (isFollowUp) followUpAttempts.push(attempt);
+        options.onSearch?.(attempt);
+      })
         .then(({ hits, provider }) => {
           usedProviders.add(provider);
-          return hitsToSources(hits, q.query, `S${i + 1}_`, provider, measuredEffect);
+          return hitsToSources(hits, q.query, `S${offset + i + 1}_`, provider, measuredEffect);
         })
         .catch((e) => {
           failures.push(e);
           return [] as Source[];
         })
         .finally(() => {
-          done++;
-          emit({ type: "stage", stage: "search", status: "running", detail: `${done} из ${queries.length} запросов` });
+          if (!isFollowUp) {
+            done++;
+            emit({ type: "stage", stage: "search", status: "running", detail: `${done} из ${batch.length} запросов` });
+          }
         }),
-    ),
-  );
+    ));
+  }
+  const followUpAttempts: SearchAttempt[] = [];
+  const results = await searchBatch(queries, 0, options.maxResults ?? 6);
   signal?.throwIfAborted();
   const fatal = failures.find((e) => e instanceof EngineError && ["NO_API_KEY", "AUTH", "QUOTA"].includes(e.code));
   if (failures.length === queries.length && fatal) throw fatal;
@@ -473,7 +511,8 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
   // Period filter: drop publications with a known date older than the period (unknown dates are kept and flagged).
   const inPeriod = kept.filter((s) => !s.publishedAt || (s.publishedAt >= from && s.publishedAt <= to));
   const outOfPeriod = kept.length - inPeriod.length;
-  if (inPeriod.length === 0)
+  const adaptive = options.followUp !== false && productionDiscovery && !measuredEffect;
+  if (inPeriod.length === 0 && !adaptive)
     throw new EngineError("NO_RESULTS", "Поиск не нашёл публикаций за выбранный период. Попробуйте расширить период, географию или переформулировать вопрос.");
   emit({ type: "stage", stage: "search", status: "done", detail: `${inPeriod.length} публикаций · ${duplicates} дублей · ${outOfPeriod} вне периода` });
   emit({ type: "stage", stage: "extract", status: "running", detail: "Подготовка фрагментов источников" });
@@ -482,7 +521,7 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     ? await expandEffectSources(inPeriod.slice(0, MAX_SOURCES), input.question, signal, russianMarket)
     : null;
   const forAnalysis = expansion ? [...expansion.sources, ...inPeriod.slice(MAX_SOURCES)] : inPeriod;
-  const missingContent = forAnalysis.filter((s) => !s.excerpt).length;
+  let missingContent = forAnalysis.filter((s) => !s.excerpt).length;
   const capped = forAnalysis.filter((s) => s.excerpt).slice(0, MAX_SOURCES);
   if (!capped.length && failures.length) {
     throw new EngineError("SEARCH_FAILED", "Часть поисковых запросов завершилась ошибкой, а остальные не дали доступных фрагментов.");
@@ -493,7 +532,13 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
   if (russianMarket) {
     for (const source of sources) source.marketRelevance = sourceMarketRelevance(source);
   }
-  const { unprocessed } = enriched;
+  let { unprocessed } = enriched;
+  let additionalCandidates = 0;
+  let additionalInPeriod = 0;
+  let additionalDuplicates = 0;
+  let additionalOutOfPeriod = 0;
+  let additionalIrrelevant = 0;
+  let followUp: Research["stats"]["followUp"];
   if (procurement) {
     // Preserve a specific listing even if the classifier finds no valid market
     // measurement. Restore it only as a lead and never mint a finding.
@@ -503,8 +548,91 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     }
   }
   const purchaseLeads = procurement ? sources.filter(procurementExcerpt) : [];
-  const evidenceSources = enriched.sources.filter((s) => s.evidenceQuote &&
-    (!russianMarket || isRussianMarketEvidence(s)) && (!procurement || !isProcurementContext(s)));
+  function eligibleSources() {
+    return sources.filter((s) => s.evidenceQuote &&
+      (!russianMarket || isRussianMarketEvidence(s)) && (!procurement || !isProcurementContext(s)) &&
+      (!productionDiscovery || !isProductionContext(input, s)));
+  }
+  if (adaptive && !enriched.interrupted) {
+    const before = evidenceCoverage(eligibleSources().filter(s => analysisWithinWindow(s, from, to, true)));
+    if (!before.comparable) {
+      emit({ type: "stage", stage: "extract", status: "running", detail: "Мало сопоставимых данных. Уточняем поисковые запросы." });
+      const more = await planDemandFollowUp(input, queries, sources.filter(s => !isProductionContext(input, s)), context, to).catch((error: unknown): Research["searchQueries"] => {
+        if (!canKeepPartialResearch(error, signal)) throw error;
+        return [];
+      });
+      if (!more.length) {
+        const seed = queries.find(q => q.scope === "russia" && marketMovementQuery.test(q.query) &&
+          !procurementQuery(q.query) && !/физическ|тонн|литр|штук/iu.test(q.query));
+        if (seed) {
+          const query = `${seed.query} физический объём продаж год к году`;
+          if (!queries.some(q => queryKey(q.query) === queryKey(query))) {
+            more.push({ angle: "Физический объём продаж за сопоставимые периоды", query, scope: "russia" });
+          }
+        }
+      }
+      const offset = queries.length;
+      queries.push(...more);
+      if (more.length) emit({ type: "stage", stage: "extract", status: "running", detail: `Дополнительный поиск по ${more.length} запросам` });
+      const extraResults = (await searchBatch(more, offset, Math.min(3, options.maxResults ?? 3), true)).flat();
+      signal?.throwIfAborted();
+      all.push(...extraResults);
+      const priorUrls = new Set(kept.flatMap(source => source.url ? [normalizeUrl(source.url)] : []));
+      const newHits = extraResults.filter(source => !source.url || !priorUrls.has(normalizeUrl(source.url)));
+      const extra = dedupeSources(newHits);
+      const fresh = extra.kept.filter(source => !source.publishedAt || (source.publishedAt >= from && source.publishedAt <= to));
+      additionalInPeriod = fresh.length;
+      missingContent += fresh.filter(source => !source.excerpt).length;
+      additionalDuplicates = extraResults.length - newHits.length + extra.duplicates;
+      additionalOutOfPeriod = extra.kept.length - fresh.length;
+
+      const shortlist = fresh.filter(source => source.excerpt).sort((a, b) => demandExcerptPriority(b) - demandExcerptPriority(a)).slice(0, 6);
+      const readingPool = [...shortlist, ...sources.filter(source =>
+        source.marketRelevance !== "international" && !source.addedPageExcerpt && !demandComparison(source)?.key &&
+        demandExcerptPriority(source) >= 3)].filter(source => !isProductionContext(input, source)).slice(0, 12);
+      if (!expansion && readingPool.length && providers.some(p => p.id === "tavily")) {
+        emit({ type: "stage", stage: "extract", status: "running", detail: "Читаем выбранные страницы, чтобы проверить цифры и периоды." });
+      }
+      const reading = !expansion && readingPool.length && providers.some(p => p.id === "tavily")
+        ? await expandEffectSources(readingPool, input.question, signal, true, "demand")
+        : null;
+      const expanded = new Map(reading?.sources.filter(source => source.addedPageExcerpt).map(source => [source.id, source]));
+      const toClassify = [...shortlist.map(source => expanded.get(source.id) ?? source),
+        ...sources.flatMap(source => expanded.get(source.id) ?? [])];
+      additionalCandidates = shortlist.length;
+      if (toClassify.length) {
+        const second = await enrich(input, toClassify, context, to, true, false);
+        const accepted = new Map(second.sources.map(source => [source.id, { ...source, marketRelevance: sourceMarketRelevance(source) }]));
+        for (let i = 0; i < sources.length; i++) {
+          const prior = sources[i];
+          const candidate = accepted.get(prior.id);
+          // Keep the original excerpt if the new reading didn't improve the evidence.
+          if (candidate?.evidenceQuote && (!prior.evidenceQuote || !isRussianMarketEvidence(prior) ||
+              (!demandComparison(prior)?.key && demandComparison(candidate)?.key) ||
+              (!isDatedDemandComparison(prior) && isDatedDemandComparison(candidate)))) sources[i] = candidate;
+        }
+        const remainingMissed = new Set(second.missed.map(source => source.id));
+        const firstMissed = new Set(enriched.missed.map(source => source.id));
+        for (const source of shortlist) {
+          const result = accepted.get(source.id);
+          if (result) sources.push(result);
+          else additionalIrrelevant++;
+          if (remainingMissed.has(source.id)) unprocessed++;
+        }
+        unprocessed -= toClassify.filter(source => firstMissed.has(source.id) && !remainingMissed.has(source.id)).length;
+      }
+      const after = evidenceCoverage(eligibleSources().filter(s => analysisWithinWindow(s, from, to, true)));
+      const knownCredits = followUpAttempts.every(a => !a.error && a.credits !== null);
+      followUp = {
+        queries: more.length, newSources: fresh.length,
+        pagesAttempted: reading?.attempted ?? 0, pagesRead: reading?.completed ?? 0,
+        comparisonsBefore: before.comparisons, comparisonsAfter: after.comparisons,
+        searchCredits: knownCredits ? followUpAttempts.reduce((sum, a) => sum + (a.credits ?? 0), 0) : null,
+        extractionCredits: reading?.credits ?? null,
+      };
+    }
+  }
+  const evidenceSources = eligibleSources();
   emit({ type: "stage", stage: "extract", status: "done", detail: `${evidenceSources.length} публикаций с дословной цитатой` });
 
   emit({ type: "stage", stage: "cluster", status: "running", detail: "Группировка цитат в наблюдения и тренды" });
@@ -521,11 +649,19 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     })
     : quoteOnlyReport();
   if (russianMarket) {
-    const changeSourceIds = new Set(evidenceSources.filter(showsMarketChange).map((source) => source.id));
+    const changeSourceIds = new Set(evidenceSources.filter(productionDiscovery ? isDatedDemandComparison : showsMarketChange).map((source) => source.id));
     const sourceById = new Map(evidenceSources.map((source) => [source.id, source]));
     const before = analysis.trends.length;
     analysis.trends = analysis.trends.filter((trend) => {
       const supporting = analysis.observations.filter((observation) => trend.observationIds.includes(observation.id));
+      if (productionDiscovery) {
+        const primary = supporting.flatMap((observation) => {
+          if (observation.independence !== "confirmed" || !observation.primarySourceId) return [];
+          const source = sourceById.get(observation.primarySourceId);
+          return source ? [source] : [];
+        });
+        return primary.length === supporting.length && corroboratedDemandTrend(primary);
+      }
       const publishers = new Set(supporting.flatMap((observation) => {
         if (observation.independence !== "confirmed" || !observation.primarySourceId) return [];
         const publisher = URL.parse(sourceById.get(observation.primarySourceId)?.url ?? "")?.hostname;
@@ -535,10 +671,21 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
         observation.sourceIds.some((id) => changeSourceIds.has(id)));
     });
     analysis.evidence.findings = analysis.evidence.findings.filter((finding) =>
-      finding.kind !== "interpretation" || !/раст[её]т|снижается|увеличивается|рост |вырос|сократил/iu.test(finding.statement) ||
-      finding.sourceIds.some((id) => changeSourceIds.has(id)));
+      finding.kind !== "interpretation" || (productionDiscovery
+        ? corroboratedDemandTrend(finding.sourceIds.flatMap(id => sourceById.get(id) ?? []))
+        : !/раст[её]т|снижается|увеличивается|рост |вырос|сократил/iu.test(finding.statement) ||
+          finding.sourceIds.some((id) => changeSourceIds.has(id))));
+    if (productionDiscovery && !analysis.trends.length && analysis.evidence.sufficiency === "corroborated") {
+      analysis.evidence.sufficiency = "limited";
+    }
+    if (productionDiscovery && !analysis.trends.length) {
+      analysis.evidence.findings = analysis.evidence.findings.filter(f => f.kind !== "hypothesis");
+      analysis.productTests = analysis.productTests.filter(test => test.sourceIds.every(id => changeSourceIds.has(id)));
+    }
     if (analysis.trends.length < before) {
-      analysis.limitations.push("Часть предложенных трендов оставлена за пределами отчёта. Для вывода о динамике нужны сравнение во времени и минимум два независимых наблюдения.");
+      analysis.limitations.push(productionDiscovery
+        ? "Часть трендов исключена. Нужны два независимых сравнения одной категории в сопоставимых физических единицах, за одинаковые периоды и с одинаковым направлением изменения."
+        : "Часть предложенных трендов оставлена за пределами отчёта. Для вывода о динамике нужны сравнение во времени и минимум два независимых наблюдения.");
     }
   }
   if (!analysis.evidence.effectReview && measuredEffect) {
@@ -609,6 +756,8 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
       ...(russianMarket && sources.some((s) => s.marketRelevance === "russia" && !isRussianMarketEvidence(s))
         ? ["Для выводов использованы российские цитаты с наблюдаемым числовым результатом. Мнения, прогнозы и материалы без такого результата доступны для справки."] : []),
       ...(enriched.recovered ? [`При повторной проверке модель обработала ранее пропущенные публикации (${enriched.recovered}).`] : []),
+      ...(productionDiscovery && sources.some(source => isProductionContext(input, source))
+        ? ["Продажи оборудования и выручка услуг доступны для справки. Для оценки спроса использованы данные по товарам."] : []),
       ...(unprocessed ? [`Модель пропустила публикаций при извлечении: ${unprocessed}. Они не подтверждают выводы.`] : []),
       ...(expansion?.attempted ? [`Tavily Extract вернул фрагменты для ${expansion.completed} из ${expansion.attempted} выбранных страниц.`] : []),
       ...(expansion?.sampleAttempted ? [expansion.sampleFound
@@ -629,10 +778,12 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
       "Trend Score — внутренняя эвристическая оценка приоритетности, а не измерение роста рынка.",
     ],
     stats: {
-      rawResults: all.length, duplicateUrls: duplicates, unverifiedDropped: outOfPeriod + enriched.irrelevant, missingContent,
+      rawResults: all.length, duplicateUrls: duplicates + additionalDuplicates,
+      unverifiedDropped: outOfPeriod + additionalOutOfPeriod + enriched.irrelevant + additionalIrrelevant, missingContent,
+      ...(followUp ? { followUp } : {}),
       evidenceFunnel: {
-        inPeriod: inPeriod.length, missingExcerpt: missingContent, considered: capped.length,
-        irrelevant: enriched.irrelevant, quoted: evidenceSources.length,
+        inPeriod: inPeriod.length + additionalInPeriod, missingExcerpt: missingContent,
+        considered: capped.length + additionalCandidates, irrelevant: enriched.irrelevant + additionalIrrelevant, quoted: evidenceSources.length,
       },
     },
   };

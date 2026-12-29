@@ -199,6 +199,16 @@ export const ResearchSchema = z.object({
     duplicateUrls: z.number(), // exact URL duplicates removed
     unverifiedDropped: z.number(),
     missingContent: z.number().optional(),
+    followUp: z.object({
+      queries: z.number().int().nonnegative(),
+      newSources: z.number().int().nonnegative(),
+      pagesAttempted: z.number().int().nonnegative(),
+      pagesRead: z.number().int().nonnegative(),
+      comparisonsBefore: z.number().int().nonnegative(),
+      comparisonsAfter: z.number().int().nonnegative(),
+      searchCredits: z.number().nonnegative().nullable(),
+      extractionCredits: z.number().nonnegative().nullable(),
+    }).optional(),
     evidenceFunnel: z.object({
       inPeriod: z.number(),
       missingExcerpt: z.number(),

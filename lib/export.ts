@@ -1,5 +1,5 @@
 import { EVIDENCE_TYPE_LABELS, PRIORITY_META, SCORE_LABELS, SCORE_WEIGHTS, fmtDate, priorityOf, trendEvidence, trendObservations, trendScore, EVIDENCE_META } from "./analytics";
-import { effectQualifiers, evidenceSummary, publicSourceUrl, sourceDateLabel, SOURCE_MARKET_LABEL } from "./report";
+import { demandLeads, effectQualifiers, evidenceSummary, followUpDescription, publicSourceUrl, sourceDateLabel, SOURCE_MARKET_LABEL } from "./report";
 import { asksForProcurement, procurementExcerpt } from "./procurement";
 import { FINDING_LABELS, type CampaignConcept, type Research, type ScoreKey, type Trend } from "./types";
 
@@ -44,6 +44,7 @@ export function researchToMarkdown(r: Research): string {
   const effectReview = r.evidence?.effectReview;
   const scoped = r.sources.some((s) => s.marketRelevance);
   const purchaseLeads = asksForProcurement(r.input) ? r.sources.filter(procurementExcerpt).slice(0, 4) : [];
+  const leads = demandLeads(r);
   const lines: string[] = [
     `# ${plain(r.title)}`,
     r.mode === "demo" ? "> **ДЕМОНСТРАЦИОННОЕ ИССЛЕДОВАНИЕ.** Все публикации синтетические.\n" : "",
@@ -51,6 +52,12 @@ export function researchToMarkdown(r: Research): string {
     ...bullets([["Бренд", r.input.brand], ["Рынок", r.input.market], ["География", r.input.geography],
       ["Период", `${r.input.periodDays} дней`], ["Вопрос", r.input.question], ["Целевое действие команды", r.input.targetAction], ["Дата", fmtDate(r.createdAt)], ["Модель", r.model ?? ""]]),
     `\n## Краткий вывод\n${plain(r.executiveSummary)}`,
+    ...(r.stats.followUp ? ["\n## Дополнительный поиск", ...followUpDescription(r.stats.followUp)] : []),
+    ...(leads.length ? [
+      "\n## Сигналы для проверки",
+      "Сверьте категорию, канал продаж и единицу измерения по публикации.",
+      ...leads.map(source => `- ${plain(source.evidenceQuote!)} ${references(r, [source.id])}`),
+    ] : []),
     ...(purchaseLeads.length ? [
       "\n## Найденные закупки",
       "Сверьте товар, цену и статус договора в карточке. Объявление о закупке не подтверждает поставку.",

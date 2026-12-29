@@ -4,7 +4,7 @@ import { CalendarDays, ChevronDown, ExternalLink, Search } from "lucide-react";
 import { Badge, Card, SectionTitle, Segmented, inputCls } from "./ui";
 import { EVIDENCE_TYPE_LABELS, fmtDate } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
-import { effectQualifiers, evidenceSummary, publicSourceUrl, searchDateLabel, sourceMatches, SOURCE_MARKET_LABEL } from "@/lib/report";
+import { demandLeads, effectQualifiers, evidenceSummary, followUpDescription, publicSourceUrl, searchDateLabel, sourceMatches, SOURCE_MARKET_LABEL } from "@/lib/report";
 import { FINDING_LABELS, type Research, type Source } from "@/lib/types";
 
 export function SourcePassage({ source }: { source: Source }) {
@@ -74,6 +74,7 @@ export function ResearchEvidence({ research }: { research: Research }) {
   const byId = new Map(research.sources.map((s) => [s.id, s]));
   const scoped = research.sources.some((s) => s.marketRelevance);
   const effectReview = research.evidence.effectReview;
+  const leads = demandLeads(research);
   const filtered = research.sources.filter((s) => (!onlyQuoted || s.evidenceQuote) && sourceMatches(s, query));
   const panels = [
     ...claims.map((f) => ({ label: FINDING_LABELS[f.kind], text: f.statement, ids: f.sourceIds, caution: false })),
@@ -85,6 +86,19 @@ export function ResearchEvidence({ research }: { research: Research }) {
         <Segmented label="Содержание отчёта" size="sm" className="no-print" value={view} onChange={setView}
           options={[{ value: "claims", label: `Выводы · ${claims.length}` }, { value: "sources", label: `Источники · ${research.sources.length}` }]} />
       } />
+      {research.stats.followUp && (
+        <Card className="mb-4 space-y-2 p-4 sm:p-5">
+          <h3 className="font-medium">Дополнительный поиск</h3>
+          {followUpDescription(research.stats.followUp).map(line => <p key={line} className="text-sm text-ink-3">{line}</p>)}
+        </Card>
+      )}
+      {leads.length > 0 && (
+        <Card className="mb-4 space-y-3 p-4 sm:p-5">
+          <h3 className="font-medium">Сигналы для проверки</h3>
+          <p className="text-sm text-ink-3">Откройте публикацию и сверьте категорию, канал продаж и единицу измерения.</p>
+          {leads.map(source => <Publication key={source.id} source={source} />)}
+        </Card>
+      )}
       {effectReview && (
         <Card className="mb-4 space-y-3 p-4 sm:p-5">
           <h3 className="font-medium">Измерения эффекта</h3>

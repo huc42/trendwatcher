@@ -11,6 +11,8 @@ import { callJson } from "../lib/llm";
 import { productTestsFrom } from "../lib/product-test";
 import { researchToMarkdown } from "../lib/export";
 import { expandEffectSources } from "../lib/effect-extraction";
+import { corroboratedDemandTrend, evidenceCoverage } from "../lib/demand-evidence";
+import { isProductionContext } from "../lib/product-discovery";
 import { hitsToSources } from "../lib/sanitize";
 import { sourceMarketRelevance } from "../lib/russia-market";
 import { analyzeEvidence, planQueries, runResearch } from "../lib/engine";
@@ -880,7 +882,7 @@ test("Product discovery reclassifies a bounded number of omitted publications wi
       }),
     }],
     queries: [{ angle: "Продажи", query: "Россия динамика продаж" }],
-    russianMarket: true, researchOnly: true,
+    russianMarket: true, researchOnly: true, followUp: false,
   });
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1], calls[0].slice(1, 5));
@@ -888,4 +890,118 @@ test("Product discovery reclassifies a bounded number of omitted publications wi
   assert.equal(report.evidence?.findings.length, 0);
   assert.match(report.limitations.join(" "), /ранее пропущенные публикации \(4\)/);
   assert.match(report.limitations.join(" "), /пропустила публикаций при извлечении: 1/);
+});
+
+test("Production discovery follows a weak pass once and checks page excerpts without inventing a trend", async () => {
+  const task = { ...input, question: "Завод простаивает. Какие новые товары показывает динамика спроса в России?" };
+  const initial = { title: "Бытовая химия в России", url: "https://trade.example/market", publishedDate: recent,
+    content: "Обзор отрасли перечисляет основные виды бытовых средств." };
+  const missing = { title: "Средства для мытья посуды в России", url: "https://stats.example/dishcare", publishedDate: recent,
+    content: "Публикация описывает измерения объёма продаж жидких моющих средств." };
+  const literal = "В России продажи средств для мытья посуды выросли с 120 тонн в 2025 году до 140 тонн в 2026 году.";
+  let planned = 0;
+  let read = 0;
+  const queries: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(String(init?.body));
+    if (String(url).endsWith("/extract")) {
+      read++;
+      assert.ok(body.urls.length <= 3);
+      assert.equal(body.extract_depth, "basic");
+      return json({ results: [{ url: missing.url, raw_content: literal }], usage: { credits: 1 } });
+    }
+    const prompt = body.messages[1].content;
+    if (body.messages[0].content.includes("Составь до трёх новых запросов")) {
+      planned++;
+      return chat({ queries: [
+        { angle: "Дубль", query: "Россия динамика продаж моющих средств" },
+        { angle: "Тоннаж", query: "Россия средства для мытья посуды динамика продаж в тоннах" },
+      ] });
+    }
+    if (prompt.includes("Публикации:\n")) {
+      const items = JSON.parse(prompt.split("Публикации:\n")[1].split("\n\n")[0]);
+      return chat({ items: items.map(({ id, passages }: {id: string, passages: {index: number, text: string}[]}) => ({
+        id, relevant: true, quoteIndex: passages.find(p=>p.text===literal)?.index ?? null,
+        evidenceType: "report", geography: "Россия",
+      })) });
+    }
+    return chat({ productTests: [] });
+  };
+  const report = ResearchSchema.parse(await runResearch(task, () => {}, undefined, {
+    providers: [{id:"tavily",label:"Tavily",configured:()=>true,search: async (query, opts) => {
+      queries.push(query);
+      if (queries.length > 1) assert.ok(opts.maxResults <= 3 && opts.retries === 0);
+      return {hits: queries.length === 1 ? [initial] : [initial, missing], costUsd:null, credits:1};
+    }}],
+    queries: [{ angle: "Категория", query: "Россия динамика продаж моющих средств", scope: "russia" }],
+    asOf: new Date().toISOString().slice(0, 10), russianMarket: true, researchOnly: true,
+  }));
+  assert.equal(queries.length, 2);
+  assert.equal(planned, 1);
+  assert.equal(read, 1);
+  assert.equal(report.stats.duplicateUrls, 1);
+  assert.equal(report.stats.followUp?.queries, 1);
+  assert.equal(report.stats.followUp?.comparisonsBefore, 0);
+  assert.equal(report.stats.followUp?.comparisonsAfter, 1);
+  assert.equal(report.stats.followUp?.pagesRead, 1);
+  assert.equal(report.stats.followUp?.newSources, 1);
+  assert.ok(report.sources.some(source => source.evidenceQuote === literal));
+  assert.equal(report.trends.length, 0);
+  assert.match(researchToMarkdown(report), /Дополнительный поиск/);
+  assert.match(researchToMarkdown(report), /Сигналы для проверки/);
+});
+
+test("Production discovery skips follow-up for comparable physical sales from different publishers", async () => {
+  const task = { ...input, question: "Завод простаивает. Какие новые продукты выбрать по данным о спросе в России?" };
+  let searches = 0;
+  const literal = [
+    "В России продажи моющих средств увеличились с 120 тонн в 2025 году до 140 тонн в 2026 году.",
+    "В России продажи моющих средств выросли со 125 тонн в 2025 году до 142 тонн в 2026 году.",
+  ];
+  globalThis.fetch = async (_, init) => {
+    const prompt = JSON.parse(String(init?.body)).messages[1].content;
+    if (prompt.includes("Публикации:\n")) {
+      const items = JSON.parse(prompt.split("Публикации:\n")[1].split("\n\n")[0]);
+      return chat({items:items.map(({id}: {id:string})=>({id, relevant:true, quoteIndex:0, geography:"Россия", evidenceType:"report"}))});
+    }
+    assert.ok(prompt.includes("Сгруппируй публикации"));
+    return chat({observations:[],trends:[]});
+  };
+  const report = await runResearch(task, () => {}, undefined, {
+    providers: [{id:"archive",label:"Archive",configured:()=>true,search:async () => {
+      searches++;
+      return {hits:literal.map((content, i) => ({
+        title:"Продажи моющих средств в России",url:`https://test${i}.example/a`,publishedDate:recent,content,
+      })),costUsd:null,credits:null};
+    }}],
+    queries: [{angle:"Продажи",query:"Россия динамика продаж"}], russianMarket:true,researchOnly:true,
+  });
+  assert.equal(searches, 1);
+  assert.equal(report.stats.followUp, undefined);
+});
+
+test("Industrial trend checks keep equipment, services, sales value and chemical demand separate", () => {
+  const claims = [
+    "В 2021-2025 гг продажи коммерческих стиральных и сушильных машин в России увеличились на 25%: с 7,1 до 8,9 тыс штук.",
+    "За 2025 год объем рынка химчисток и прачечных в России составил 23,9 млрд руб., что на 6% больше, чем в 2024 году.",
+    "За 2021-2025 гг продажи средств для мытья посуды в России сократились на 19%: с 768 до 624 тыс тонн.",
+    "За 2021-2025 гг продажи средств для мытья посуды в России сократились с 20 до 18 млрд рублей.",
+    "В 2021-2025 гг продажи средств для мытья посуды в России сократились с 770 до 630 тыс тонн.",
+    "В 2022-2025 гг продажи средств для мытья посуды в России сократились с 750 до 650 тыс тонн.",
+  ];
+  const sources = hitsToSources(claims.map((content, i) => ({
+    url: `https://test${i}.example/a`, title: "Обзор продаж в России", publishedDate: recent, content,
+  })), "Россия продажи", "S1").map((source, i) => ({
+    ...source, evidenceQuote: claims[i], marketRelevance: "russia" as const, evidenceType: "report" as const,
+  }));
+  assert.equal(evidenceCoverage(sources.slice(0, 4)).comparable, false);
+  assert.equal(corroboratedDemandTrend([sources[0], sources[1]]), false);
+  assert.equal(corroboratedDemandTrend([sources[2], sources[3]]), false);
+  assert.equal(corroboratedDemandTrend([sources[2], sources[5]]), false);
+  assert.equal(corroboratedDemandTrend([sources[2], sources[4]]), true);
+  const factory = { ...input, question: "Новую продукцию какого типа выбрать для простаивающего завода бытовой химии?" };
+  assert.equal(isProductionContext(factory, sources[0]), true);
+  assert.equal(isProductionContext(factory, sources[1]), true);
+  assert.equal(isProductionContext(factory, sources[2]), false);
+  assert.equal(isProductionContext(input, sources[0]), false);
 });

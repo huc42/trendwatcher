@@ -1,16 +1,19 @@
 import "server-only";
 import { extractableUrl, extractReviewPages } from "./review-extraction";
 import { hasRussianGeography, needsSampleGeography } from "./russia-market";
+import { demandExcerptPriority } from "./demand-evidence";
 import type { Source } from "./types";
 
 /** One Basic request; optional one-URL Advanced retry for a page Basic could not read. */
-export async function expandEffectSources(sources: Source[], question: string, signal?: AbortSignal, russianMarket = false) {
+export async function expandEffectSources(sources: Source[], question: string, signal?: AbortSignal, russianMarket = false, focus: "effect" | "demand" = "effect") {
   const candidates = sources.map((source) => ({
     source,
     url: extractableUrl(source),
     studyHint: russianMarket && /(?:провели|провел[аи]?|проведён|охвативш).{0,80}(?:исследован|опрос|компани|респондент)/iu.test(source.excerpt ?? ""),
     metricHint: /\d\s*%|\d\s*(?:hours?|days?|minutes?|час|минут|дн)/iu.test(source.excerpt ?? ""),
-  })).sort((a, b) => Number(b.studyHint) - Number(a.studyHint) || Number(b.metricHint) - Number(a.metricHint));
+  })).sort((a, b) => focus === "demand"
+    ? demandExcerptPriority(b.source) - demandExcerptPriority(a.source)
+    : Number(b.studyHint) - Number(a.studyHint) || Number(b.metricHint) - Number(a.metricHint));
   const hosts = new Set<string>();
   const selected: Source[] = [];
   for (const { source, url } of candidates) {
@@ -29,7 +32,7 @@ export async function expandEffectSources(sources: Source[], question: string, s
     let advancedCompleted = 0;
     let advancedFailed = false;
     const missing = result.pages.find((page) => !page.text);
-    if (missing && process.env.EFFECT_PAGE_EXTRACT_ADVANCED === "1") {
+    if (focus === "effect" && missing && process.env.EFFECT_PAGE_EXTRACT_ADVANCED === "1") {
       const source = selected.find((item) => item.id === missing.id)!;
       advancedAttempted = 1;
       try {
@@ -46,7 +49,7 @@ export async function expandEffectSources(sources: Source[], question: string, s
     }
     // One opt-in follow-up on an already retrieved study. A publisher name alone
     // cannot establish where respondents live. Keep the two passages separate.
-    const sample = russianMarket && process.env.RUSSIA_SAMPLE_EXTRACT === "1"
+    const sample = focus === "effect" && russianMarket && process.env.RUSSIA_SAMPLE_EXTRACT === "1"
       ? selected.find((s) => {
         const text = pages.get(s.id)?.text.slice(0, 1500);
         return text && !hasRussianGeography(s.title) && needsSampleGeography(text + " … " + (s.excerpt ?? ""));
@@ -65,6 +68,7 @@ export async function expandEffectSources(sources: Source[], question: string, s
     }
     return {
       sampleAttempted: !!sample, sampleFound: !!sampleExcerpt,
+      credits: result.credits,
       completed: pages.size,
       attempted: selected.length,
       error: false,

@@ -1,6 +1,8 @@
 import type { EffectEvidence, Research, Source } from "./types";
 import { fmtDate } from "./analytics";
 import { isRussianMarketEvidence } from "./russia-market";
+import { isDatedDemandComparison } from "./demand-evidence";
+import { asksForProductionOpportunities, isProductionContext } from "./product-discovery";
 
 const effectScope: Record<EffectEvidence["scope"], string> = {
   in_window: "Период измерения в окне",
@@ -48,7 +50,9 @@ export function publicSourceUrl(value: string | null) {
 }
 
 export function evidenceSummary(report: Research) {
-  const sources = report.sources.filter((s) => s.evidenceQuote && (!s.marketRelevance || isRussianMarketEvidence(s)));
+  const production = asksForProductionOpportunities(report.input);
+  const sources = report.sources.filter((s) => s.evidenceQuote &&
+    (!s.marketRelevance || isRussianMarketEvidence(s)) && (!production || !isProductionContext(report.input, s)));
   const claims = report.evidence?.findings.filter((f) => f.kind !== "reported_fact") ?? [];
   const covered = new Set(sources.map((s) => s.query).filter(Boolean));
   const angles = report.searchQueries.filter((q) => q.scope !== "international" && covered.has(q.query)).length;
@@ -70,4 +74,26 @@ export function sourceMatches(source: Source, filter: string) {
   const target = filter.trim().toLowerCase();
   return !target || [source.id, source.title, source.sourceName, publicSourceUrl(source.url), source.evidenceQuote,
     source.excerpt, source.geography, source.query].some((value) => value?.toLowerCase().includes(target));
+}
+
+
+export function followUpDescription(followUp: NonNullable<Research["stats"]["followUp"]>) {
+  const compared = `Публикации с датированным сравнением спроса · до ${followUp.comparisonsBefore}, после ${followUp.comparisonsAfter}.`;
+  return [
+    `Запросов · ${followUp.queries}. Новых публикаций в выдаче · ${followUp.newSources}. Страниц прочитано · ${followUp.pagesRead} из ${followUp.pagesAttempted}.`,
+    compared,
+    ...(followUp.queries === 0 && followUp.pagesAttempted === 0
+      ? ["Дополнительный план не дал новых запросов или страниц для чтения."] : []),
+  ];
+}
+
+export function demandLeads(report: Research) {
+  if (!report.stats.followUp || report.trends.length) return [];
+  const facts = new Set(report.evidence?.findings.filter(f => f.kind === "reported_fact").flatMap(f => f.sourceIds));
+  const seen = new Set<string>();
+  return report.sources.filter(source => {
+    if (!facts.has(source.id) || !isDatedDemandComparison(source) || seen.has(source.evidenceQuote!)) return false;
+    seen.add(source.evidenceQuote!);
+    return true;
+  }).slice(0, 3);
 }
