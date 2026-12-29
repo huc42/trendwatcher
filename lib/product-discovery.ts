@@ -9,11 +9,16 @@ export function asksForProductionOpportunities(input: ResearchInput) {
 }
 
 export function isProductionContext(input: ResearchInput, source: Source) {
-  const task = [input.question, input.market, input.brandDescription].join(" ");
+  if (asksForCrossIndustrySearch(input)) return false;
+  const task = [input.question, input.market].join(" ");
   if (!/расходн\p{L}* (?:материал|состав)|бытов\p{L}* хими|(?:чистящ|моющ|дезинфицирующ)\p{L}* средств/iu.test(task)) return false;
   const measured = source.evidenceQuote ?? source.title;
   const equipment = /(?:продаж\p{L}*|спрос\p{L}* (?:на|по))\s+(?:(?:коммерческ|промышленн|профессиональн|бытов|клинингов|моечн|стиральн|сушильн|посудомоечн)\p{L}*\s+(?:и\s+)?){0,4}(?:машин\p{L}*|оборудован\p{L}*|техник\p{L}*)/iu;
   return equipment.test(measured) || /(?:рын\p{L}*|выручк\p{L}*)\s+(?:услуг\s+)?(?:химчист|прачечн|клининг)\p{L}*/iu.test(measured);
+}
+
+export function asksForCrossIndustrySearch(input: ResearchInput) {
+  return /(?:люб\p{L}* (?:товарн\p{L}* )?(?:категори|отрасл|ниш)|(?:разн|нескольк)\p{L}* (?:отрасл|сектор)|за пределами (?:текущ|бытов)|не ограничива\p{L}* .{0,35}(?:ассортимент|отрасл|хими))/iu.test(input.question);
 }
 
 export const productionSearchGuidance =

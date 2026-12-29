@@ -12,7 +12,7 @@ import { productTestsFrom } from "../lib/product-test";
 import { researchToMarkdown } from "../lib/export";
 import { expandEffectSources } from "../lib/effect-extraction";
 import { corroboratedDemandTrend, demandComparison, evidenceCoverage, sourceDemandQuery } from "../lib/demand-evidence";
-import { isProductionContext } from "../lib/product-discovery";
+import { asksForCrossIndustrySearch, isProductionContext } from "../lib/product-discovery";
 import { hitsToSources } from "../lib/sanitize";
 import { sourceMarketRelevance } from "../lib/russia-market";
 import { analyzeEvidence, planQueries, runResearch } from "../lib/engine";
@@ -1010,6 +1010,15 @@ test("Industrial trend checks keep equipment, services, sales value and chemical
   assert.equal(isProductionContext(factory, sources[1]), true);
   assert.equal(isProductionContext(factory, sources[2]), false);
   assert.equal(isProductionContext(input, sources[0]), false);
+  const broad = {
+    ...factory,
+    question: "Завод простаивает. Какие новые товары любой категории можно производить в Новосибирске?",
+    market: "Бытовая химия",
+    brandDescription: "Сейчас завод выпускает кондиционер для стирки и незамерзайку.",
+  };
+  assert.equal(asksForCrossIndustrySearch(broad), true);
+  assert.equal(isProductionContext(broad, sources[0]), false);
+  assert.equal(asksForCrossIndustrySearch(factory), false);
 });
 
 test("A marketplace percentage guides a source query without proving nationwide physical demand", () => {
