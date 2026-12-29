@@ -821,3 +821,36 @@ test("A better duplicate listing survives a null model quote without becoming tr
   assert.equal(report.trends.length, 0);
   assert.equal(report.evidence?.findings.length, 0);
 });
+
+test("A plant with idle capacity gets demand trends before secondary procurement checks", async () => {
+  const request = {
+    ...input,
+    geography: "Россия",
+    question: "Завод в Новосибирске простаивает. Какие тренды спроса помогут создать новую продукцию? Найди и примеры закупок.",
+    brandDescription: "Производим кондиционер для стирки и незамерзайку.",
+  };
+  const draft = [
+    { angle: "Тренд А", query: "Россия динамика продаж жидких моющих средств профессиональные прачечные", scope: "russia" },
+    { angle: "Тренд Б", query: "Россия объём продаж средств для посудомоечных машин год к году", scope: "russia" },
+    { angle: "Тренд В", query: "Россия средства для бесконтактных автомоек", scope: "russia", intent: "market_movement" },
+    { angle: "Импорт", query: "Россия стоимость импортного концентрата с доставкой крупным покупателям", scope: "russia" },
+    { angle: "Проверка", query: "Новосибирск закупка моющих средств прачечные", scope: "russia" },
+  ];
+  let count = 0;
+  globalThis.fetch = async (_, init) => {
+    const prompt = JSON.parse(String(init?.body)).messages[1].content;
+    assert.match(prompt, /Отделяй рынок сбыта от места производства/);
+    assert.doesNotMatch(prompt, /Первые два российских запроса посвяти конкретным закупкам/);
+    count++;
+    return chat({ queries: count === 1 ? [
+      ...draft.slice(0, 2), draft[3], draft[4],
+      { angle: "Второй тендер", query: "Новосибирск закупка средств для посуды", scope: "russia" },
+    ] : draft });
+  };
+  const queries = await planQueries(request, {}, "2026-12-29", true);
+  assert.equal(count, 2);
+  assert.equal(queries.filter(q=>q.query.includes("Новосибирск")).length, 1);
+  assert.ok(queries.slice(0, 3).every(q=>q.query.includes("Россия")));
+  assert.match(queries[2].query, /динамика продаж/);
+  assert.ok(queries.every(q=>!("intent" in q)));
+});
