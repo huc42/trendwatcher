@@ -7,7 +7,7 @@ import { EngineError } from "../lib/provider-http";
 import { expandEffectSources } from "../lib/effect-extraction";
 import { extractReviewPages } from "../lib/review-extraction";
 import { applyEnrichment, hitsToSources } from "../lib/sanitize";
-import { sourceMarketRelevance } from "../lib/russia-market";
+import { isRussianMarketEvidence, sourceMarketRelevance, withRussianSearchFocus } from "../lib/russia-market";
 import { configuredSearchProviders, exa, searchWithFallback, tavily, type SearchProvider } from "../lib/search";
 import cases from "../evaluation/cases.json";
 import { ResearchInputSchema } from "../lib/types";
@@ -301,7 +301,10 @@ test("Different reprint domains cannot establish independent corroboration from 
   assert.equal(verifyEvidence({}, sources, observations).sufficiency, "limited");
   const distinctPrimaryPublishers = sources.map((source) =>
     source.id === "S2" ? { ...source, url: "https://other.example/b" } : source);
-  assert.equal(verifyEvidence({}, distinctPrimaryPublishers, observations).sufficiency, "corroborated");
+  const jointFinding = { findings: [{ kind: "interpretation", statement: "Два исследования приводят данные по теме.", sourceIds: ["S1", "S2"] }] };
+  assert.equal(verifyEvidence({}, distinctPrimaryPublishers, observations).sufficiency, "limited");
+  assert.equal(verifyEvidence(jointFinding, distinctPrimaryPublishers, observations).sufficiency, "corroborated");
+  assert.equal(verifyEvidence(jointFinding, sources, observations).sufficiency, "limited");
 });
 
 test("Russian survey keeps a unique exact answer instead of sample size and normalizes geography aliases", () => {
@@ -319,4 +322,20 @@ test("Russian survey keeps a unique exact answer instead of sample size and norm
   assert.equal(enrich(source.excerpt!, null).evidenceQuote, undefined);
   const two = source.excerpt + " … 27% респондентов предпочитают доставку на дом.";
   assert.equal(enrich(two, quoteCandidates(two, false, true).indexOf(method)).evidenceQuote, method);
+});
+
+test("Regional volumes can support a finding while starting tender prices cannot", () => {
+  const title = "Поставка моющих средств в Новосибирской области";
+  const quote = "Прачечная закупила 300 литров средства для стирки.";
+  const [base] = hitsToSources([{ title, url: "https://trade.example/lot", content: quote, publishedDate: "2026-03-01" }], "q", "S");
+  const source = { ...base, evidenceQuote: quote, geography: "Россия", marketRelevance: "russia" as const };
+  assert.equal(sourceMarketRelevance(source), "russia");
+  assert.ok(isRussianMarketEvidence(source));
+  assert.ok(!isRussianMarketEvidence({ ...source, title: "Прогнозы цен на стиральный порошок в России" }));
+  assert.ok(!isRussianMarketEvidence({ ...source, title: "Стиральный порошок: 5 лучших брендов" }));
+  assert.ok(!isRussianMarketEvidence({ ...source, evidenceQuote: "Краткий пересказ от РИА ИИ - в России закупили 300 литров средства." }));
+  assert.ok(!isRussianMarketEvidence({ ...source, evidenceQuote: "Начальная цена договора составляет 250 тыс. рублей." }));
+  assert.ok(!isRussianMarketEvidence({ ...source, evidenceQuote: "Поставщик предлагает канистры по 5 литров." }));
+  assert.equal(sourceMarketRelevance({ ...source, evidenceQuote: "Объём поставок из России и Китая достиг 300 литров." }), "unconfirmed");
+  assert.equal(withRussianSearchFocus("закупка Новосибирск"), "закупка Новосибирск");
 });

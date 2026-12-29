@@ -155,8 +155,13 @@ export function verifyEvidence(raw: unknown, sources: Source[], observations: Ob
     const primary = byId.get(observation.primarySourceId);
     return primary?.url && primary.publishedAt && primary.evidenceQuote ? [primary] : [];
   });
-  const domains = new Set(independent.map((source) => new URL(source.url!).hostname.replace(/^(www\.|m\.|amp\.)/, "")));
-  const sufficiency = !quotes.length ? "insufficient" : independent.length >= 2 && domains.size >= 2 && !contradictions.length
+  const hasSharedSupport = findings.some((claim) => {
+    if (claim.kind !== "interpretation") return false;
+    const domains = new Set(independent.filter((source) => claim.sourceIds.includes(source.id))
+      .map((source) => new URL(source.url!).hostname.replace(/^(www\.|m\.|amp\.)/, "")));
+    return domains.size >= 2;
+  });
+  const sufficiency = !quotes.length ? "insufficient" : hasSharedSupport && !contradictions.length
     ? "corroborated" : "limited";
 
   return { findings, contradictions, sufficiency };

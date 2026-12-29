@@ -2,7 +2,7 @@ import type { Source } from "./types";
 
 export const RUSSIA = "Россия";
 
-const russianPlace = /(?<![\p{L}\p{N}])(?:росси(?:я|и|ю|ей|ею)|российск\p{L}*|рф|москв(?:а|ы|у|е|ой)|санкт[-‑ ]петербург\p{L}*|russia(?:n)?)(?![\p{L}\p{N}])/iu;
+const russianPlace = /(?<![\p{L}\p{N}])(?:росси(?:я|и|ю|ей|ею)|российск\p{L}*|рф|москв(?:а|ы|у|е|ой)|новосибирск\p{L}*|санкт[-‑ ]петербург\p{L}*|russia(?:n)?)(?![\p{L}\p{N}])/iu;
 const mixedMarket = /(?:\bglobal\b|\bworldwide\b|и\s+мир\p{L}*|странах\s+снг|и\s+снг|и\s+за\s+рубежом|международн\p{L}*\s+(?:выборк|исследован)|(?<![\p{L}\p{N}])(?:кита[йяюе]|сша|ес|индии|япони[яию]|коре[яию]|франци[яию]|великобритани[яию]|европ[аеуы]|china|india|japan|korea|france|europe)(?![\p{L}\p{N}]))/iu;
 
 const district = /(?:северо-кавказск|приволжск|дальневосточн|уральск|сибирск|северо-западн|центральн|южн)\p{L}* федеральн\p{L}* округ/iu;
@@ -50,11 +50,18 @@ export function sourceMarketRelevance(source: Source): NonNullable<Source["marke
 export function isRussianMarketEvidence(source: Source) {
   const quote = source.evidenceQuote ?? "";
   if (source.marketRelevance !== "russia" || source.evidenceType === "expert_opinion") return false;
+  // Forecast pages and product rankings can inform supplier discovery,
+  // but their headlines do not establish independently measured demand.
+  if (/прогноз\p{L}* цен|\d+\s+лучши[хй] (?:бренд|товар|средств|поставщик)/iu.test(source.title)) return false;
+  if (/краткий пересказ от .{0,35} ии|сгенерирован\p{L}* (?:нейросетью|искусственным интеллектом)/iu.test(quote)) return false;
   // An unattributed market size without a segment cannot ground a product decision.
   if (/^(?:в данный момент |сейчас |сегодня )?(?:объ[её]м рынка|рынок) (?:составляет|составил|оценивается в) \d/iu.test(quote)) return false;
   if (/(?:спрогнозир|прогнозир|по прогнозу|ожидается,? что|прошу вас|предложи\p{L}* (?:создать|ввести)|планиру\p{L}* (?:создать|запустить))/iu.test(quote)) return false;
   if (/(?:парламентарий|депутат|чиновник).{0,50}(?:прив[её]л|привела) статистик/iu.test(quote)) return false;
-  return /\d[\d,.]*(?:\s*%|\s+(?:(?:тыс\.|тысяч(?:и|а)?|млн\.?|млрд\.?)\s+)?(?:рубл|руб\.|раз(?!\p{L})|отклик|ваканси|предложени|стажировок|заявок|резюме))/iu.test(quote);
+  if (/(?:начальн\p{L}* цен|максимальн\p{L}* цен|обеспечени\p{L}* (?:заявк|контракт)|объяви\p{L}* (?:тендер|закупк))/iu.test(quote) &&
+      !/(?:контракт исполнен|товар поставлен|победитель выбран|фактически закуп)/iu.test(quote)) return false;
+  const delivered = /(?<![\p{L}\p{N}])(?:поставил[аи]?|поставлен[оы]?|закупил[аи]?|закуплен[оы]?|приобрел[аи]?|приобретен[оы]?)\s+(?:около\s+)?\d[\d ,.]*\s*(?:л(?![\p{L}\p{N}])|литр|кг(?![\p{L}\p{N}])|тонн|канистр|упаковок)/iu;
+  return delivered.test(quote) || /\d[\d,.]*(?:\s*%|\s+(?:(?:тыс\.|тысяч(?:и|а)?|млн\.?|млрд\.?)\s+)?(?:рубл|руб\.|раз(?!\p{L})|отклик|ваканси|предложени|стажировок|заявок|резюме))/iu.test(quote);
 }
 
 export function showsMarketChange(source: Source) {

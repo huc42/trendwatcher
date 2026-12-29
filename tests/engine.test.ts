@@ -646,3 +646,101 @@ test("A product goal overrides a proxy click and strict time bounds stay strict"
     assert.deepEqual(check("Добавить фильтр " + bound), []);
   }
 });
+
+test("Russian research retains search excerpts and prior citations after a model failure", async () => {
+  const mock = globalThis.fetch;
+  const task = { ...input, question: "Какие направления производства стоит проверить в Новосибирске?" };
+  const provider = {
+    id: "archive", label: "Archive", configured: () => true,
+    search: async () => ({
+      hits: Array.from({ length: 10 }, (_, index) => ({
+        title: `Поставка в Новосибирске, документ ${index}`,
+        url: `https://test.example/purchase/${index}`, publishedDate: recent,
+        content: "В Новосибирске закупили 300 литров моющего средства для прачечной.",
+      })),
+      costUsd: null, credits: null,
+    }),
+  };
+  for (const failAt of ["second classification", "analysis"]) {
+    let chunks = 0;
+    globalThis.fetch = async (url, init) => {
+      const body = JSON.parse(String(init?.body));
+      const prompt = body.messages[1].content;
+      if (prompt.includes("Публикации:\n")) {
+        chunks++;
+        if (failAt === "second classification" && chunks >= 2) {
+          return json({ error: "daily quota" }, 402);
+        }
+        const list = JSON.parse(prompt.split("Публикации:\n")[1].split("\n\n")[0]);
+        return chat({ items: list.map(({ id }: { id: string }) => ({
+          id, quoteIndex: 0, geography: "Россия", evidenceType: "report",
+        })) });
+      }
+      if (prompt.includes("Сгруппируй публикации")) return json({ error: "daily quota" }, 402);
+      return mock(url, init);
+    };
+    const report = await runResearch(task, () => {}, undefined, {
+      providers: [provider], queries: [{ angle: "Спрос", query: "Поставка Новосибирск" }], maxResults: 10,
+      researchOnly: true, russianMarket: true,
+    });
+    assert.equal(report.sources.length, 10);
+    assert.equal(report.evidence?.findings.length, failAt === "analysis" ? 10 : 8);
+    assert.ok(report.sources.every((source) => source.excerpt));
+    assert.deepEqual(report.trends, []);
+    assert.deepEqual(report.productTests, []);
+    assert.match(report.executiveSummary, /не завершила анализ/);
+    assert.match(researchToMarkdown(report), /частичным отчётом/);
+  }
+});
+
+test("A B2B demand pilot uses buyer offers and orders instead of an A/B test", () => {
+  const quote = "В Новосибирске закупили 300 литров моющего средства для прачечной.";
+  const [base] = hitsToSources([{ title: "Закупка в Новосибирске", url: "https://trade.example/purchase", content: quote,
+    publishedDate: recent }], "q", "S");
+  const source = { ...base, evidenceQuote: quote, marketRelevance: "russia" as const };
+  const proposal = { sourceId: source.id, basis: quote, segment: "промышленные прачечные", method: "demand_pilot",
+    solution: "Предложить жидкое моющее средство с доставкой", days: 14, guardrail: "отмена заказа" };
+  const [pilot] = productTestsFrom({ productTests: [proposal] }, [source], "прачечная разместила оплаченный пробный заказ");
+  assert.match(pilot.hypothesis, /оплаченный пробный заказ/);
+  assert.match(pilot.quickTest, /предложение с объёмом, ценой и сроком/);
+  assert.doesNotMatch(pilot.quickTest, /Контрольная группа/);
+  assert.match(pilot.successMetric, /среди тех, кто получил предложение/);
+});
+
+test("Two observations from one publisher cannot establish a Russian trend", async () => {
+  const mock = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const prompt = JSON.parse(String(init?.body)).messages[1].content;
+    if (prompt.includes("Публикации:\n")) return chat({ items: ["S1_1", "S1_2"].map((id) => ({
+      id, quoteIndex: 0, geography: "Россия", originHint: id, evidenceType: "report",
+    })) });
+    if (prompt.includes("Сгруппируй публикации")) return chat({
+      title: "Спрос", observations: ["S1_1", "S1_2"].map((id, i) => ({
+        id: `O${i}`, primarySourceId: id, sourceIds: [id], independence: "confirmed",
+      })),
+      trends: [{ name: "Изменение спроса", observationIds: ["O0", "O1"] }],
+    });
+    return mock(url, init);
+  };
+  const task = { ...input, question: "Как меняется спрос на поставку товаров в Новосибирске?" };
+  const clauses = ["На поставку в Новосибирске поступило 20 заявок, на 10% больше год к году.",
+    "В другом сегменте Новосибирска поступило 40 заявок на поставку."];
+  for (const [secondHost, trendCount] of [["www.example.org", 0], ["independent.example", 1]] as const) {
+    const provider = {
+      id: "archive", label: "Archive", configured: () => true,
+      search: async () => ({
+        hits: clauses.map((content, i) => ({
+          title: `Новосибирск. Отчёт о спросе ${i}`,
+          url: `https://${i ? secondHost : "example.org"}/${i}`, content, publishedDate: recent,
+        })),
+        costUsd: null, credits: null,
+      }),
+    };
+    const report = await runResearch(task, () => {}, undefined, {
+      providers: [provider], queries: [{ angle: "Спрос", query: "Поставка Новосибирск" }],
+      researchOnly: true, russianMarket: true,
+    });
+    assert.equal(report.observations.length, 2);
+    assert.equal(report.trends.length, trendCount);
+  }
+});
