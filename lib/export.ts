@@ -56,7 +56,8 @@ export function researchToMarkdown(r: Research): string {
     ...(leads.length ? [
       "\n## Сигналы для проверки",
       "Сверьте категорию, канал продаж и единицу измерения по публикации.",
-      ...leads.map(source => `- ${plain(source.evidenceQuote!)} ${references(r, [source.id])}`),
+      ...leads.map(({ source, qualifiers }) =>
+        `- ${qualifiers.length ? `**${plain(qualifiers.join(" · "))}.** ` : ""}${plain(source.evidenceQuote!)} ${references(r, [source.id])}`),
     ] : []),
     ...(purchaseLeads.length ? [
       "\n## Найденные закупки",

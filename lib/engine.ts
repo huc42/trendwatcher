@@ -9,7 +9,7 @@ import { expandEffectSources } from "./effect-extraction";
 import { applyEnrichment, hitsToSources, sanitizeAnalysis, sanitizeCampaign, sanitizeCreative } from "./sanitize";
 import { RUSSIA, isRussianMarketEvidence, showsMarketChange, sourceMarketRelevance, withRussianSearchFocus } from "./russia-market";
 import { asksForProcurement, isProcurementContext, procurementExcerpt, procurementQuery } from "./procurement";
-import { corroboratedDemandTrend, demandComparison, demandExcerptPriority, evidenceCoverage, isDatedDemandComparison } from "./demand-evidence";
+import { corroboratedDemandTrend, demandComparison, demandExcerptPriority, evidenceCoverage, isDatedDemandComparison, sourceDemandQuery } from "./demand-evidence";
 import { asksForProductionOpportunities, isProductionContext, marketMovementQuery, productionAnalysisGuidance, productionSearchGuidance } from "./product-discovery";
 import { productTestsFrom, testFormat, testTask } from "./product-test";
 import type { CampaignConcept, Research, ResearchEvent, ResearchInput, Source, Trend } from "./types";
@@ -89,11 +89,11 @@ function datesForSearch(query: string, input: ResearchInput, asOf: string) {
   });
 }
 
-async function planDemandFollowUp(input: ResearchInput, initialPlan: Research["searchQueries"], sources: Source[], context: ModelContext, asOf: string): Promise<Research["searchQueries"]> {
+async function planDemandFollowUp(input: ResearchInput, initialPlan: Research["searchQueries"], sources: Source[], context: ModelContext, asOf: string, limit: number): Promise<Research["searchQueries"]> {
   const leads = sources.filter((s) => s.marketRelevance !== "international" && s.title)
     .sort((a, b) => demandExcerptPriority(b) - demandExcerptPriority(a)).slice(0, 6);
   return callJson({
-    instructions: `Составь до трёх новых запросов о спросе в России. ${UNTRUSTED_EVIDENCE} Этого набора мало, чтобы подтвердить динамику. При частичном измерении сначала ищи другой первоисточник с той же категорией, метрикой и периодом. Затем проверь смежную категорию, прямо относящуюся к задаче. Для обоих ракурсов ищи динамику продаж в штуках, литрах или тоннах. Если виден автор измерения, ищи его публикацию или оригинальные данные торговой сети, избегай перепечаток. Если есть рост только в рублях, ищи физический объём. Сохрани задачу и географию покупателей. Не уходи в смежные услуги и оборудование, если вопрос о расходных материалах. Используй разные ракурсы и не повторяй прошлые запросы. Годы добавляй только при явном указании пользователя. Верни JSON {"queries":[{"angle":"что проверяем","query":"новый поисковый запрос"}]}.`,
+    instructions: `Составь до трёх новых запросов о спросе в России, максимум ${limit}. ${UNTRUSTED_EVIDENCE} Этого набора мало, чтобы подтвердить динамику. При частичном измерении ищи независимый замер по той же категории, метрике и периоду. Для этого запроса используй другой канал продаж или автора из того же сегмента, чем в уже запланированных запросах. Если измерений нет, выбери конкретную смежную категорию и ищи набор данных торговой сети, отчёт оператора площадки или отраслевую статистику. Для обоих ракурсов ищи динамику продаж в штуках, литрах или тоннах. Если есть рост только в рублях, ищи физический объём. Сохрани задачу и географию покупателей. Не уходи в смежные услуги и оборудование, если вопрос о расходных материалах. Используй разные ракурсы и не повторяй прошлые запросы. Годы добавляй только при явном указании пользователя. Верни JSON {"queries":[{"angle":"что проверяем","query":"новый поисковый запрос"}]}.`,
     input: JSON.stringify({ task: brief(input, asOf, true), previousQueries: initialPlan.map(q => q.query),
       leads: leads.map(s => ({ title: s.title, host: s.url ? URL.parse(s.url)?.hostname : null, quote: s.evidenceQuote?.slice(0, 180) })) }),
     maxTokens: 800, timeoutMs: 25_000, ...context,
@@ -110,8 +110,8 @@ async function planDemandFollowUp(input: ResearchInput, initialPlan: Research["s
       const key = queryKey(query);
       if (seen.has(key)) return [];
       seen.add(key);
-      return [{ ...item, query, scope: "russia" }];
-    });
+      return [{ ...item, query, scope: "russia" as const }];
+    }).slice(0, limit);
   }, 0);
 }
 
@@ -557,10 +557,13 @@ export async function runResearch(input: ResearchInput, emit: (e: ResearchEvent)
     const before = evidenceCoverage(eligibleSources().filter(s => analysisWithinWindow(s, from, to, true)));
     if (!before.comparable) {
       emit({ type: "stage", stage: "extract", status: "running", detail: "Мало сопоставимых данных. Уточняем поисковые запросы." });
-      const more = await planDemandFollowUp(input, queries, sources.filter(s => !isProductionContext(input, s)), context, to).catch((error: unknown): Research["searchQueries"] => {
+      const sourceQuery = sourceDemandQuery(sources.filter(s => !isProductionContext(input, s) && analysisWithinWindow(s, from, to, true)));
+      const seeded = sourceQuery && !queries.some(item => queryKey(item.query) === queryKey(sourceQuery.query)) ? [sourceQuery] : [];
+      const planned = await planDemandFollowUp(input, [...queries, ...seeded], sources.filter(s => !isProductionContext(input, s)), context, to, 3 - seeded.length).catch((error: unknown): Research["searchQueries"] => {
         if (!canKeepPartialResearch(error, signal)) throw error;
         return [];
       });
+      const more: Research["searchQueries"] = [...seeded, ...planned];
       if (!more.length) {
         const seed = queries.find(q => q.scope === "russia" && marketMovementQuery.test(q.query) &&
           !procurementQuery(q.query) && !/физическ|тонн|литр|штук/iu.test(q.query));

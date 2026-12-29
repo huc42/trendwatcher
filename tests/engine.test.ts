@@ -11,7 +11,7 @@ import { callJson } from "../lib/llm";
 import { productTestsFrom } from "../lib/product-test";
 import { researchToMarkdown } from "../lib/export";
 import { expandEffectSources } from "../lib/effect-extraction";
-import { corroboratedDemandTrend, evidenceCoverage } from "../lib/demand-evidence";
+import { corroboratedDemandTrend, demandComparison, evidenceCoverage, sourceDemandQuery } from "../lib/demand-evidence";
 import { isProductionContext } from "../lib/product-discovery";
 import { hitsToSources } from "../lib/sanitize";
 import { sourceMarketRelevance } from "../lib/russia-market";
@@ -899,6 +899,9 @@ test("Production discovery follows a weak pass once and checks page excerpts wit
   const missing = { title: "Средства для мытья посуды в России", url: "https://stats.example/dishcare", publishedDate: recent,
     content: "Публикация описывает измерения объёма продаж жидких моющих средств." };
   const literal = "В России продажи средств для мытья посуды выросли с 120 тонн в 2025 году до 140 тонн в 2026 году.";
+  const marketSignal = "На Wildberries продажи чистящих средств от плесени в России выросли на 48% по сравнению с 2025 годом.";
+  const secondary = { title: "Торговля в России", url: "https://trade.example/marketplace", publishedDate: recent,
+    content: `По данным Sellmonitor, продажи бытовой химии на Wildberries изменились за год. ${marketSignal}` };
   let planned = 0;
   let read = 0;
   const queries: string[] = [];
@@ -921,7 +924,7 @@ test("Production discovery follows a weak pass once and checks page excerpts wit
     if (prompt.includes("Публикации:\n")) {
       const items = JSON.parse(prompt.split("Публикации:\n")[1].split("\n\n")[0]);
       return chat({ items: items.map(({ id, passages }: {id: string, passages: {index: number, text: string}[]}) => ({
-        id, relevant: true, quoteIndex: passages.find(p=>p.text===literal)?.index ?? null,
+        id, relevant: true, quoteIndex: passages.find(p=>p.text===literal || p.text===marketSignal)?.index ?? null,
         evidenceType: "report", geography: "Россия",
       })) });
     }
@@ -931,24 +934,27 @@ test("Production discovery follows a weak pass once and checks page excerpts wit
     providers: [{id:"tavily",label:"Tavily",configured:()=>true,search: async (query, opts) => {
       queries.push(query);
       if (queries.length > 1) assert.ok(opts.maxResults <= 3 && opts.retries === 0);
-      return {hits: queries.length === 1 ? [initial] : [initial, missing], costUsd:null, credits:1};
+      const hits = queries.length === 1 ? [initial, secondary] : query.includes("Sellmonitor") ? [] : [initial, missing];
+      return {hits, costUsd:null, credits:1};
     }}],
     queries: [{ angle: "Категория", query: "Россия динамика продаж моющих средств", scope: "russia" }],
     asOf: new Date().toISOString().slice(0, 10), russianMarket: true, researchOnly: true,
   }));
-  assert.equal(queries.length, 2);
+  assert.equal(queries.length, 3);
+  assert.match(queries[1], /Sellmonitor чистящих средств/);
   assert.equal(planned, 1);
   assert.equal(read, 1);
   assert.equal(report.stats.duplicateUrls, 1);
-  assert.equal(report.stats.followUp?.queries, 1);
-  assert.equal(report.stats.followUp?.comparisonsBefore, 0);
-  assert.equal(report.stats.followUp?.comparisonsAfter, 1);
+  assert.equal(report.stats.followUp?.queries, 2);
+  assert.equal(report.stats.followUp?.comparisonsBefore, 1);
+  assert.equal(report.stats.followUp?.comparisonsAfter, 2);
   assert.equal(report.stats.followUp?.pagesRead, 1);
   assert.equal(report.stats.followUp?.newSources, 1);
   assert.ok(report.sources.some(source => source.evidenceQuote === literal));
   assert.equal(report.trends.length, 0);
   assert.match(researchToMarkdown(report), /Дополнительный поиск/);
   assert.match(researchToMarkdown(report), /Сигналы для проверки/);
+  assert.match(researchToMarkdown(report), /Один канал продаж · Wildberries/);
 });
 
 test("Production discovery skips follow-up for comparable physical sales from different publishers", async () => {
@@ -1004,4 +1010,34 @@ test("Industrial trend checks keep equipment, services, sales value and chemical
   assert.equal(isProductionContext(factory, sources[1]), true);
   assert.equal(isProductionContext(factory, sources[2]), false);
   assert.equal(isProductionContext(input, sources[0]), false);
+});
+
+test("A marketplace percentage guides a source query without proving nationwide physical demand", () => {
+  const quote = "На Wildberries продажи чистящих средств от плесени в России выросли на 48% по сравнению с 2025 годом.";
+  const [hit] = hitsToSources([{ url: "https://trade.example/market", title: "Торговля в России", publishedDate: recent, content: quote }], "рынок", "S1");
+  const source = { ...hit, evidenceQuote: quote, marketRelevance: "russia" as const };
+  assert.equal(demandComparison(source)?.channel, "Wildberries");
+  assert.equal(demandComparison(source)?.unit, null);
+  assert.equal(demandComparison(source)?.key, null);
+  assert.match(sourceDemandQuery([source])?.query ?? "", /Wildberries чистящих средств от плесени/);
+  const attributed = {
+    ...source, excerpt: `Первые итоги. По данным Sellmonitor, продажи бытовой химии на Wildberries и Ozon сильно изменились. ${quote}`,
+  };
+  assert.equal(demandComparison(attributed)?.publisher, "Sellmonitor");
+  assert.match(sourceDemandQuery([attributed])?.query ?? "", /Sellmonitor чистящих средств от плесени/);
+  assert.equal(demandComparison({ ...attributed, excerpt: attributed.excerpt.replace(". На Wildberries", ". … На Wildberries") })?.publisher, null);
+});
+
+test("A named report reprinted by two publishers cannot skip the follow-up", () => {
+  const quotes = [
+    "По данным Ромир, продажи чистящих средств в России выросли с 120 тонн в 2025 году до 140 тонн в 2026 году.",
+    "По данным Ромир, в России продажи чистящих средств увеличились с 120 тонн в 2025 году до 140 тонн в 2026 году.",
+  ];
+  const sources = quotes.map((quote, i) => ({
+    ...hitsToSources([{ url: `https://test${i}.example/a`, title: "Продажи в России", publishedDate: recent, content: quote }], "рынок", "S1")[0],
+    evidenceQuote: quote, marketRelevance: "russia" as const,
+  }));
+  assert.ok(sources.every(source => demandComparison(source)?.key));
+  assert.equal(evidenceCoverage(sources).comparable, false);
+  assert.match(sourceDemandQuery(sources)?.query ?? "", /Ромир чистящих средств/);
 });

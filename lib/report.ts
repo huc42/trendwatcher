@@ -1,7 +1,7 @@
 import type { EffectEvidence, Research, Source } from "./types";
 import { fmtDate } from "./analytics";
 import { isRussianMarketEvidence } from "./russia-market";
-import { isDatedDemandComparison } from "./demand-evidence";
+import { demandComparison } from "./demand-evidence";
 import { asksForProductionOpportunities, isProductionContext } from "./product-discovery";
 
 const effectScope: Record<EffectEvidence["scope"], string> = {
@@ -91,9 +91,17 @@ export function demandLeads(report: Research) {
   if (!report.stats.followUp || report.trends.length) return [];
   const facts = new Set(report.evidence?.findings.filter(f => f.kind === "reported_fact").flatMap(f => f.sourceIds));
   const seen = new Set<string>();
-  return report.sources.filter(source => {
-    if (!facts.has(source.id) || !isDatedDemandComparison(source) || seen.has(source.evidenceQuote!)) return false;
-    seen.add(source.evidenceQuote!);
-    return true;
-  }).slice(0, 3);
+  return report.sources.flatMap(source => {
+    const comparison = facts.has(source.id) && demandComparison(source);
+    if (!comparison) return [];
+    const fingerprint = comparison.fingerprint ?? source.evidenceQuote!;
+    if (seen.has(fingerprint)) return [];
+    seen.add(fingerprint);
+    const qualifiers = [
+      comparison.channel ? `Один канал продаж · ${comparison.channel}` : null,
+      comparison.publisher ? `Автор данных указан в публикации · ${comparison.publisher}` : null,
+      comparison.unit === "money" ? "Изменение в деньгах" : !comparison.unit ? "Единица измерения не указана в цитате" : null,
+    ].filter(Boolean);
+    return [{ source, qualifiers, priority: Number(!!comparison.channel) * 2 + Number(!!comparison.unit && comparison.unit !== "money") }];
+  }).sort((a, b) => b.priority - a.priority).slice(0, 3);
 }

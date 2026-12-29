@@ -96,7 +96,12 @@ export function ResearchEvidence({ research }: { research: Research }) {
         <Card className="mb-4 space-y-3 p-4 sm:p-5">
           <h3 className="font-medium">Сигналы для проверки</h3>
           <p className="text-sm text-ink-3">Откройте публикацию и сверьте категорию, канал продаж и единицу измерения.</p>
-          {leads.map(source => <Publication key={source.id} source={source} />)}
+          {leads.map(({ source, qualifiers }) => (
+            <div key={source.id}>
+              {qualifiers.length > 0 && <p className="mb-1 text-sm font-medium text-ink-3">{qualifiers.join(" · ")}</p>}
+              <Publication source={source} />
+            </div>
+          ))}
         </Card>
       )}
       {effectReview && (
