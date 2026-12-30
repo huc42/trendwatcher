@@ -3,8 +3,8 @@ import "./globals.css";
 import { Sidebar } from "@/components/Sidebar";
 
 export const metadata: Metadata = {
-  title: "Trendwatcher — AI Market Intelligence",
-  description: "От рыночного сигнала до рекламной стратегии за несколько минут.",
+  title: "Trendwatcher — исследования российского рынка",
+  description: "Исследования российского рынка и продуктовые гипотезы со ссылками на источники.",
 };
 export const viewport: Viewport = { themeColor: "#fbfaf7", width: "device-width", initialScale: 1, viewportFit: "cover" };
 

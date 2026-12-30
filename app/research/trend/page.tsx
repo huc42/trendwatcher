@@ -71,7 +71,7 @@ function TrendView() {
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               {o.whatChanges && <div><div className="mb-1 text-xs font-semibold text-ink-3">Что именно меняется</div><p className="text-sm text-ink-2">{o.whatChanges}</p></div>}
               {o.whyNow && <div><div className="mb-1 text-xs font-semibold text-ink-3">Почему важно сейчас</div><p className="text-sm text-ink-2">{o.whyNow}</p></div>}
-              <div className="sm:col-span-2 rounded-lg bg-accent-soft/60 p-4"><div className="mb-1 text-xs font-semibold text-accent-ink">Почему это важно для {research.input.brand}</div><p className="text-sm text-ink-2">{o.whyForBrand || trend.opportunity}</p></div>
+              <div className="sm:col-span-2 rounded-lg bg-accent-soft/60 p-4"><div className="mb-1 text-xs font-semibold text-accent-ink">Почему это важно{research.input.brand && ` для ${research.input.brand}`}</div><p className="text-sm text-ink-2">{o.whyForBrand || trend.opportunity}</p></div>
             </div>
           </Card>
           <div className="space-y-4">

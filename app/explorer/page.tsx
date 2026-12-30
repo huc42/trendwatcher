@@ -1,4 +1,5 @@
 "use client";
+import { researchTopic } from "@/lib/types";
 import { researchHref, trendHref } from "@/lib/routes";
 import Link from "next/link";
 import { Radar } from "lucide-react";
@@ -18,15 +19,15 @@ export default function ExplorerPage() {
   return (
     <div>
       <div className="mb-6 flex animate-fade-up flex-wrap items-end justify-between gap-4">
-        <div>
+        <div className="min-w-0 max-w-full [overflow-wrap:anywhere]">
           <div className="mb-2 eyebrow text-accent">Trend Explorer</div>
           <h1 className="font-serif text-3xl font-semibold tracking-tight">{r.title}</h1>
           <div className="mt-2"><ResearchMeta research={r} /></div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-3">
           {list.length > 1 && (
             <select className="h-9 max-w-full rounded-lg border border-line-2 bg-surface px-3 text-base transition-colors duration-fast hover:border-ink-4/60" value={r.id} onChange={(e) => setSel(e.target.value)}>
-              {list.map((x) => <option key={x.id} value={x.id}>{x.mode === "demo" ? "[Демо] " : ""}{x.input.brand} · {x.input.market}</option>)}
+              {list.map((x) => <option key={x.id} value={x.id}>{x.mode === "demo" ? "[Демо] " : ""}{researchTopic(x.input)}</option>)}
             </select>
           )}
           <Link href={researchHref(r.id)} className="inline-flex min-h-7 items-center rounded text-sm text-accent hover:underline">Дашборд и карта трендов →</Link>

@@ -6,4 +6,6 @@ out
 .env.*
 !.env.example
 tests
+data
+*.bundle
 *.md

@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "purpose": "Small diagnostic set of previously checked, in-scope sources. Not a complete relevance ground truth.",
+  "anchors": [
+    {
+      "id": "fmcg-ru-tj-q2-2026",
+      "caseId": "fmcg-pet-food-ru",
+      "expectedUse": "answer_evidence",
+      "url": "https://t-j.ru/news/prodazhi-korma-po-regionam/",
+      "fact": "Во II квартале 2026 года 50,2% продаж кормов в России приходилось на влажные корма. Производственные показатели этой страницы являются отдельной метрикой.",
+      "geography": "Россия",
+      "observationPeriod": "II квартал 2026 года",
+      "sourceRole": "Собственный анализ Т—Ж данных системы маркировки; исходный массив ЦРПТ отдельно не проверен.",
+      "review": "docs/PRIMARY_SOURCE_VALIDATION.md"
+    },
+    {
+      "id": "retail-cn-ccfa-survey-2026",
+      "caseId": "retail-ai-cn",
+      "expectedUse": "context_only",
+      "url": "http://www.ccfa.org.cn/portal/cn/xiangxi.jsp?id=447561&type=33&imageType=0",
+      "fact": "23% опрошенных сообщили о масштабном применении агентов в своих компаниях; это ответ респондентов, а не измеренный эффект всех компаний Китая.",
+      "geography": "Китай",
+      "observationPeriod": "Опрос CCFA и Deloitte, публикация 2026 года; точный период опроса требует отдельной проверки.",
+      "sourceRole": "Публикация организации, проводившей исследование.",
+      "review": "docs/PRIMARY_SOURCE_VALIDATION.md"
+    },
+    {
+      "id": "hrtech-us-workday-tractor-supply",
+      "caseId": "hrtech-ats-agents",
+      "expectedUse": "answer_evidence",
+      "url": "https://www.workday.com/en-us/customer-stories/q-z/tractor-supply-co-increases-candidate-conversion-conversational-ai.html",
+      "fact": "Workday описывает изменение процесса подачи заявки в Tractor Supply; это кейс одного оператора в США, не эффект всех ATS.",
+      "geography": "США",
+      "observationPeriod": "Дата публикации в поисковой выдаче 23 июля 2026 года; период измерения уточняется по странице.",
+      "sourceRole": "Кейс поставщика о внедрении у клиента; заинтересованный источник, не независимое исследование.",
+      "review": "docs/LIVE_VALIDATION.md"
+    }
+  ]
+}

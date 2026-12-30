@@ -1,0 +1,99 @@
+[
+  {
+    "id": "fmcg-pet-food-ru",
+    "market": "Корма для домашних животных",
+    "geography": "Россия",
+    "question": "Как меняются продажи, форматы и ценовые сегменты рынка кормов для кошек и собак в России?",
+    "keywords": ["корм", "зоотовар", "питомц", "pet food"],
+    "queries": [
+      {"angle":"Динамика рынка","query":"Россия рынок кормов для домашних животных продажи Росстат отраслевой отчёт"},
+      {"angle":"Каналы и цены","query":"Россия корма кошек собак розничные продажи цены маркетплейсы аналитика"},
+      {"angle":"Форматы и производство","query":"Россия влажные сухие корма домашние животные производство импорт исследования"}
+    ]
+  },
+  {
+    "id": "hrtech-ats-agents",
+    "market": "HRTech и ATS",
+    "geography": "США и ЕС",
+    "question": "Какие этапы работы с ATS уже автоматизируют AI-агенты и где измерены результаты и риски?",
+    "keywords": ["applicant tracking", "recruit", "hiring", "ats"],
+    "queries": [
+      {"angle":"Использование","query":"AI agents applicant tracking systems recruiting deployments US Europe evidence"},
+      {"angle":"Измерения","query":"automated hiring ATS AI agent recruitment time experiment outcome study"},
+      {"angle":"Риски","query":"employment AI screening applicant tracking EU AI Act US EEOC guidance"}
+    ]
+  },
+  {
+    "id": "retail-ai-cn",
+    "market": "Розничная торговля",
+    "geography": "Китай",
+    "question": "Какие применения AI в рознице Китая измеримо улучшают прогнозирование, операции магазина и продажи?",
+    "keywords": ["零售", "人工智能", "retail", "门店"],
+    "queries": [
+      {"angle":"Запасы","query":"中国 零售 人工智能 需求预测 库存 上市公司 年报"},
+      {"angle":"Операции","query":"中国 零售 门店 人工智能 运营 实证 案例"},
+      {"angle":"Продажи","query":"China retail AI store operations sales measurable deployments annual report"}
+    ]
+  },
+  {
+    "id": "b2b-saas-ai-platforms",
+    "market": "Корпоративные AI-платформы B2B SaaS",
+    "geography": "США и Европа",
+    "question": "Как предприятия выбирают AI-платформы между интеграцией, governance и стоимостью эксплуатации?",
+    "keywords": ["enterprise ai", "governance", "llm platform", "platform"],
+    "queries": [
+      {"angle":"Выбор платформы","query":"enterprise AI platform procurement survey governance integration actual deployment"},
+      {"angle":"Экономика","query":"enterprise LLM platform total cost ownership AI SaaS benchmark"},
+      {"angle":"Требования","query":"enterprise AI governance platform audit requirements EU United States RFP"}
+    ]
+  },
+  {
+    "id": "martech-ai-automation",
+    "market": "Автоматизация маркетинга",
+    "geography": "Европа и США",
+    "question": "Где AI-автоматизация маркетинга даёт измеримый прирост и как отделить эффект от ошибок атрибуции?",
+    "keywords": ["marketing", "incrementality", "attribution", "campaign"],
+    "queries": [
+      {"angle":"Прирост","query":"AI marketing automation randomized controlled trial incrementality campaign evidence"},
+      {"angle":"Операции","query":"generative AI marketing campaign localization operations experiment evidence"},
+      {"angle":"Атрибуция","query":"AI campaign optimization attribution bias marketing holdout lift experiment"}
+    ]
+  },
+  {
+    "id": "unknown-brand",
+    "brand": "Kairuna Flux Studio",
+    "market": "ПО для инвентаризации костюмов театров",
+    "geography": "Канада",
+    "question": "Есть ли публичные сведения о бренде и какие потребности в инвентаризации костюмов подтверждаются для малых театров Канады?",
+    "keywords": ["costume", "theatre", "wardrobe", "kanada", "kairuna"],
+    "queries": [
+      {"angle":"Проверка бренда","query":"Kairuna Flux Studio theatre wardrobe inventory Canada"},
+      {"angle":"Потребности","query":"Canada community theatre costume inventory wardrobe catalog requirements"},
+      {"angle":"Альтернативы","query":"Canada theatre costume collection management inventory software procurement"}
+    ]
+  },
+  {
+    "id": "niche-mooring",
+    "market": "Мониторинг якорных линий плавучих ветропарков",
+    "geography": "Северное море",
+    "question": "Какие измерительные методы прошли испытания и как измеряются ложные срабатывания при мониторинге якорных линий?",
+    "keywords": ["mooring", "floating wind", "fatigue", "offshore"],
+    "queries": [
+      {"angle":"Испытания","query":"North Sea floating offshore wind mooring line monitoring field trial sensors"},
+      {"angle":"Метрики","query":"floating wind mooring monitoring fault detection false positive dataset North Sea"},
+      {"angle":"Альтернативы","query":"offshore floating wind mooring integrity monitoring acoustic strain inspection guidance"}
+    ]
+  },
+  {
+    "id": "sparse-market",
+    "market": "Ремонт электронных бирок на острове Питкэрн",
+    "geography": "Питкэрн",
+    "question": "Есть ли открытые данные о спросе на ремонт электронных бирок в местной рознице Питкэрна и какие выводы допустимы?",
+    "keywords": ["pitcairn", "electronic shelf label", "repair", "ретейл"],
+    "queries": [
+      {"angle":"Локальный спрос","query":"Pitcairn Islands retail electronic shelf labels repair market demand"},
+      {"angle":"Публичные данные","query":"Pitcairn Islands local retail statistics store government census market"},
+      {"angle":"Инфраструктура","query":"Pitcairn Islands electronics repairs retail equipment local suppliers"}
+    ]
+  }
+]

@@ -1,5 +1,7 @@
 "use client";
 import { CheckCircle2, CircleHelp, Copy, ExternalLink, FlaskConical, Star } from "lucide-react";
+import { SourcePassage } from "./ResearchEvidence";
+import { publicSourceUrl } from "@/lib/report";
 import { Badge } from "./ui";
 import { cn } from "@/lib/cn";
 import { EVIDENCE_TYPE_LABELS, fmtDate, trendEvidence, trendObservations } from "@/lib/analytics";
@@ -12,26 +14,28 @@ function VerifyBadge({ s }: { s: Source }) {
 }
 
 function SourceRow({ s, primary }: { s: Source; primary: boolean }) {
+  const url = publicSourceUrl(s.url);
   return (
-    <div className={cn("relative rounded-lg border p-3.5", primary ? "border-line-2 bg-surface" : "border-dashed border-line-2 bg-paper/60")}>
+    <div className={cn("relative rounded-lg border p-3.5 [overflow-wrap:anywhere]", primary ? "border-line-2 bg-surface" : "border-dashed border-line-2 bg-paper/60")}>
       <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
         {primary ? (
-          <Badge className="bg-ink text-white"><Star className="h-3 w-3" />Первоисточник</Badge>
+          <Badge className="bg-ink text-white"><Star className="h-3 w-3" />Основная публикация</Badge>
         ) : (
           <Badge className="bg-paper-2 text-ink-3"><Copy className="h-3 w-3" />Перепечатка — не учитывается как независимое доказательство</Badge>
         )}
         <Badge className="bg-paper-2 text-ink-3">{EVIDENCE_TYPE_LABELS[s.evidenceType]}</Badge>
         <VerifyBadge s={s} />
       </div>
-      {s.url ? (
-        <a href={s.url} target="_blank" rel="noopener noreferrer" className="group inline-flex items-start gap-1 rounded text-base font-medium text-ink underline-offset-2 hover:text-accent-ink hover:underline">
+      {url ? (
+        <a href={url} target="_blank" rel="noopener noreferrer" className="group inline-flex items-start gap-1 rounded text-base font-medium text-ink underline-offset-2 hover:text-accent-ink hover:underline">
           {s.title}<ExternalLink className="mt-1 h-3 w-3 shrink-0 text-ink-4 group-hover:text-accent" />
         </a>
       ) : (
         <div className="text-base font-medium text-ink">{s.title} <span className="text-xs font-normal text-ink-4">(ссылка отсутствует)</span></div>
       )}
       <div className="mt-1 text-xs text-ink-4">{s.sourceName} · {fmtDate(s.publishedAt)} · {s.geography ?? "география не указана"}</div>
-      <p className="mt-2 text-sm leading-relaxed text-ink-2">{s.summary}</p>
+      <SourcePassage source={s} />
+      {s.summary && s.summary !== s.excerpt && <p className="mt-2 text-sm leading-relaxed text-ink-2"><b>Пересказ</b> · {s.summary}</p>}
       {primary && <p className="mt-1 text-xs text-ink-3"><span className="font-medium text-accent-ink">Сигнал:</span> {s.signal}</p>}
     </div>
   );
@@ -70,7 +74,7 @@ export function EvidenceExplorer({ research, trend }: { research: Research; tren
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <Badge className={o.independence === "confirmed" ? "bg-accent-soft text-accent-ink" : "bg-rose-soft text-rose"}>
-                  {o.independence === "confirmed" ? "Независимость подтверждена" : "Независимость не подтверждена"}
+                  {o.independence === "confirmed" ? "Независимость по оценке модели" : "Независимость не подтверждена"}
                 </Badge>
                 <Badge className="bg-paper-2 text-ink-3">{o.sourceIds.length} публ. → 1 наблюдение</Badge>
               </div>

@@ -1,5 +1,6 @@
 "use client";
 import { useMemo, useState } from "react";
+import { TrendComparison } from "./TrendComparison";
 import { TrendCard } from "./TrendCard";
 import { Chip, Segmented } from "./ui";
 import { PRIORITY_META, priorityOf, trendScore, type Priority } from "@/lib/analytics";
@@ -38,6 +39,7 @@ export function TrendExplorer({ research }: { research: Research }) {
 
   return (
     <div>
+      <TrendComparison key={research.id} research={research} />
       <div className="mb-4 space-y-3 overflow-hidden rounded-xl border border-line bg-surface p-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-2">

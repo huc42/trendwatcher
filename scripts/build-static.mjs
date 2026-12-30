@@ -1,4 +1,4 @@
-// Static demo build for GitHub Pages: temporarily removes API routes (server-only) and exports to ./out
+// Static frontend build for GitHub Pages: temporarily removes API routes (server-only) and exports to ./out
 import { execSync } from "node:child_process";
 import { existsSync, renameSync, writeFileSync } from "node:fs";
 

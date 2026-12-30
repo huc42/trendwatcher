@@ -4,6 +4,7 @@ import { ResearchSchema, type Research } from "./types";
 
 const KEY = "trendwatcher:researches:v1";
 const EVT = "trendwatcher:store";
+const temporary = new Map<string, Research>();
 
 function readAll(): Research[] {
   try {
@@ -19,17 +20,31 @@ function readAll(): Research[] {
 function writeAll(list: Research[]) {
   try {
     localStorage.setItem(KEY, JSON.stringify(list));
+    return true;
   } catch {
-    /* storage full or unavailable — results remain in memory for this view */
+    return false;
   }
-  window.dispatchEvent(new Event(EVT));
 }
 
 export const store = {
-  all: () => readAll().sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-  get: (id: string) => readAll().find((r) => r.id === id) ?? null,
-  save: (r: Research) => writeAll([r, ...readAll().filter((x) => x.id !== r.id)].slice(0, 30)),
-  remove: (id: string) => writeAll(readAll().filter((x) => x.id !== id)),
+  all: () => [...temporary.values(), ...readAll().filter((r) => !temporary.has(r.id))]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+  get: (id: string) => temporary.get(id) ?? readAll().find((r) => r.id === id) ?? null,
+  temporary: (id: string) => temporary.has(id),
+  save(r: Research) {
+    const saved = writeAll([r, ...readAll().filter((x) => x.id !== r.id)].slice(0, 30));
+    if (saved) temporary.delete(r.id);
+    else temporary.set(r.id, r);
+    window.dispatchEvent(new Event(EVT));
+    return saved;
+  },
+  remove(id: string) {
+    const list = readAll();
+    if (list.some((r) => r.id === id) && !writeAll(list.filter((r) => r.id !== id))) return false;
+    temporary.delete(id);
+    window.dispatchEvent(new Event(EVT));
+    return true;
+  },
   latest: () => store.all()[0] ?? null,
 };
 

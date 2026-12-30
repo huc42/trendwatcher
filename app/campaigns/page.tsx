@@ -1,4 +1,5 @@
 "use client";
+import { researchTopic } from "@/lib/types";
 import { researchHref, trendHref } from "@/lib/routes";
 import Link from "next/link";
 import { useState } from "react";
@@ -25,12 +26,12 @@ export default function CampaignsPage() {
       <div className="mb-6 flex animate-fade-up flex-wrap items-end justify-between gap-4">
         <div>
           <div className="mb-2 eyebrow text-accent">Campaign Studio</div>
-          <h1 className="font-serif text-3xl font-semibold tracking-tight">Тренд → кампания для {r.input.brand}</h1>
+          <h1 className="font-serif text-3xl font-semibold tracking-tight">Концепции кампаний{r.input.brand && ` для ${r.input.brand}`}</h1>
           <p className="mt-1 text-base text-ink-3">Выберите тренд — концепция опирается на его доказательную базу. Факты отделены от творческих гипотез.</p>
         </div>
         {list.length > 1 && (
           <select className="h-9 max-w-full rounded-lg border border-line-2 bg-surface px-3 text-base transition-colors duration-fast hover:border-ink-4/60" value={r.id} onChange={(e) => { setRid(e.target.value); setTid(null); }}>
-            {list.map((x) => <option key={x.id} value={x.id}>{x.mode === "demo" ? "[Демо] " : ""}{x.input.brand} · {x.input.market}</option>)}
+            {list.map((x) => <option key={x.id} value={x.id}>{x.mode === "demo" ? "[Демо] " : ""}{researchTopic(x.input)}</option>)}
           </select>
         )}
       </div>
